@@ -22,6 +22,7 @@ import {
   listBrands,
   listEnabledBrands,
   getDefaultBrand,
+  getFacturamaSerie,
 } from '../src/config/brands.js'
 
 // ─── Snapshot de env vars para restaurar después de cada test ────────────────
@@ -249,6 +250,17 @@ describe('brands.js — getBrandConfig — falta env var CLIENT_SECRET (oauth)',
         return true
       }
     )
+  })
+})
+
+describe('brands.js — happy socks vende dentro de la tienda de Western Brothers', () => {
+  test('está habilitada y usa las credenciales y la serie de WB', () => {
+    setWesternBrothersEnv()
+    process.env.WB_FACTURAMA_SERIE = 'WB'
+
+    assert.ok(listEnabledBrands().some(b => b.key === 'happy socks'))
+    assert.deepEqual(getBrandConfig('happy socks').shopify, getBrandConfig('western brothers').shopify)
+    assert.equal(getFacturamaSerie('happy socks'), 'WB')
   })
 })
 
