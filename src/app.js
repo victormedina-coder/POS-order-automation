@@ -9,6 +9,9 @@ import { runMigrations } from './db/schema.js'
 import authRoutes from './routes/auth.js'
 import posExportRoutes from './routes/posExport.js'
 import catalogImportRoutes from './routes/catalogImport.js'
+import catalogSyncRoutes from './routes/catalogSync.js'
+import { startCatalogSyncScheduler } from './application/catalogSyncScheduler.js'
+import { recoverAbandonedCatalogSyncRuns } from './infrastructure/catalogSyncRepository.js'
 
 // Verificar SESSION_SECRET antes de registrar el plugin de sesión.
 const sessionSecret = process.env.SESSION_SECRET
@@ -77,6 +80,7 @@ await app.register(rateLimit, {
 await app.register(authRoutes)
 await app.register(posExportRoutes)
 await app.register(catalogImportRoutes)
+await app.register(catalogSyncRoutes)
 
 // Manejador global de errores: red de seguridad para excepciones NO capturadas
 // (throws que no pasaron por un try/catch con reply.status(...).send(...) explícito
@@ -107,6 +111,14 @@ app.get('/', async (_req, reply) => reply.redirect('/pos-export'))
 app.get('/health', async () => ({ ok: true }))
 
 runMigrations()
+const abandonedSyncRuns = recoverAbandonedCatalogSyncRuns()
+if (abandonedSyncRuns > 0) {
+  app.log.warn(
+    { event: 'catalog_sync_abandoned_recovered', count: abandonedSyncRuns },
+    'abandoned catalog sync runs recovered'
+  )
+}
 
 const PORT = parseInt(process.env.PORT ?? '3000', 10)
 await app.listen({ port: PORT, host: '0.0.0.0' })
+startCatalogSyncScheduler()

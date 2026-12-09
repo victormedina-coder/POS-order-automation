@@ -484,6 +484,22 @@
       <span class="import-status" id="import-status"></span>
     </div>
 
+    <section class="import-card" aria-labelledby="sync-title">
+      <div class="field">
+        <span class="label" id="sync-title">NetSuite → catálogo SKU</span>
+        <div id="catalog-sync-status" class="import-status" role="status">
+          Cargando estado…
+        </div>
+      </div>
+      <button class="btn btn-import" id="btn-sync-preview" type="button">
+        Consultar plan
+      </button>
+      <button class="btn btn-import" id="btn-sync-apply" type="button" disabled>
+        Aprobar y aplicar
+      </button>
+      <pre id="catalog-sync-plan" class="import-status" aria-live="polite"></pre>
+    </section>
+
     <div class="catalog-grid">
       <div class="catalog-card">
         <div class="catalog-card-header">

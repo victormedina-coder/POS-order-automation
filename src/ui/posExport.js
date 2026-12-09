@@ -577,6 +577,112 @@ function showUUIDWarning(msg) {
   el.textContent = '⚠ ' + msg
 }
 
+let syncPreviewReady = false
+
+function formatSyncSummary(summary) {
+  if (!summary) return 'Sin conteos'
+  const lines = [
+    `Ambiguas: ${summary.ambiguous} · Sin llave: ${summary.noKey}` +
+    ` · SKU sospechosos: ${summary.suspiciousSku}`,
+  ]
+  for (const brand of summary.brands) {
+    lines.push(
+      `${brand.brand}: +${brand.inserts} · actualizaciones ${brand.updates}` +
+      ` · sin cambio ${brand.unchanged} · ambiguas ${brand.ambiguous}` +
+      ` · sin llave ${brand.noKey}` +
+      ` · sospechosos ${brand.suspiciousSku}` +
+      (brand.blocked ? ' · supera umbral automático' : '')
+    )
+    for (const change of brand.updateSample) {
+      lines.push(
+        `  ${change.sku}: ${change.oldInternalId} → ${change.newInternalId}`
+      )
+    }
+  }
+  return lines.join('\n')
+}
+
+async function loadCatalogSyncStatus() {
+  const element = document.getElementById('catalog-sync-status')
+  try {
+    const response = await fetch('/catalog/sync/status')
+    if (!response.ok) throw new Error('No se pudo consultar el estado')
+    const data = await response.json()
+    document.getElementById('btn-sync-preview').disabled = !data.enabled
+    if (!data.enabled) {
+      element.textContent = 'Sincronización NetSuite desactivada'
+      return
+    }
+    const run = data.lastRun
+    element.textContent = run
+      ? `Última corrida: ${run.status} · ${run.mode} · ` +
+        `${run.finished_at ?? run.started_at} · ` +
+        formatSyncSummary(run.summary).split('\n')[0]
+      : 'Sin corridas registradas'
+  } catch {
+    element.textContent = 'No se pudo consultar el estado'
+  }
+}
+
+async function previewCatalogSync() {
+  syncPreviewReady = false
+  const previewButton = document.getElementById('btn-sync-preview')
+  const applyButton = document.getElementById('btn-sync-apply')
+  const output = document.getElementById('catalog-sync-plan')
+  previewButton.disabled = true
+  applyButton.disabled = true
+  output.textContent = 'Consultando NetSuite…'
+  try {
+    const response = await fetch('/catalog/sync/preview', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    })
+    const data = await response.json()
+    if (!response.ok || !data.ok) throw new Error(data.error ?? 'Falló la consulta')
+    output.textContent = formatSyncSummary(data.summary)
+    syncPreviewReady = true
+    applyButton.disabled = false
+    await loadCatalogSyncStatus()
+  } catch (error) {
+    output.textContent = error.message
+    await loadCatalogSyncStatus()
+  } finally {
+    previewButton.disabled = false
+  }
+}
+
+async function applyCatalogSync() {
+  if (!syncPreviewReady) return
+  if (!confirm(
+    'Se volverá a consultar NetSuite y se aplicará el plan actual a todas las marcas habilitadas. ¿Aprobar esta carga?'
+  )) return
+
+  const button = document.getElementById('btn-sync-apply')
+  const output = document.getElementById('catalog-sync-plan')
+  button.disabled = true
+  syncPreviewReady = false
+  output.textContent = 'Aplicando catálogo…'
+  try {
+    const response = await fetch('/catalog/sync/apply', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify({ confirm: true }),
+    })
+    const data = await response.json()
+    if (!response.ok || !data.ok) throw new Error(data.error ?? 'Falló la carga')
+    output.textContent = `${data.status}\n${formatSyncSummary(data.summary)}`
+    catalogLoaded = false
+    loadCatalog()
+    await loadCatalogSyncStatus()
+  } catch (error) {
+    output.textContent = error.message
+    await loadCatalogSyncStatus()
+  }
+}
+
 // ════════════════════════════════════════════════════════
 // EVENT LISTENERS — registrados aquí en lugar de onclick=
 // en el HTML, lo que permite endurecer la CSP eliminando
@@ -606,3 +712,9 @@ document.getElementById('btn-import').addEventListener('click', importCatalog)
 document.querySelectorAll('[data-clear-table]').forEach(btn => {
   btn.addEventListener('click', () => clearCatalog(btn.dataset.clearTable))
 })
+
+document.getElementById('btn-sync-preview')
+  .addEventListener('click', previewCatalogSync)
+document.getElementById('btn-sync-apply')
+  .addEventListener('click', applyCatalogSync)
+loadCatalogSyncStatus()

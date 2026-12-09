@@ -1,13 +1,6 @@
 import db from '../db/client.js'
 import { getDefaultBrand } from '../config/brands.js'
-
-/**
- * Normaliza SKU/UPC: elimina sufijo .0 que Excel/Sheets añade a números.
- * Ej: "012345678901.0" → "012345678901"
- */
-function normalizeSku(raw) {
-  return String(raw ?? '').trim().replace(/\.0+$/, '')
-}
+import { normalizeSku, isSuspiciousSku } from '../domain/normalizeSku.js'
 
 /**
  * Ejecuta fn(db) dentro de una transacción BEGIN/COMMIT.
@@ -147,13 +140,6 @@ export function clearTable(table, brand) {
  * @param {string|null|undefined} brand
  * @returns {{received: number, skippedEmptySku: number, duplicatesCollapsed: number, suspiciousSku: number, inserted: number}}
  */
-// Detecta SKUs corrompidos a notación científica pura por exportar la columna
-// como número en Excel/Sheets (p.ej. "7.5065E+12"). Al igual que un SKU vacío,
-// son inmapeables (se perdió la precisión original del número) → se OMITEN,
-// pero se cuentan aparte en suspiciousSku para que el usuario sepa que debe
-// corregir el export (columna SKU como TEXTO) en vez de asumir que son válidos.
-const SCI_NOTATION = /^\d+(\.\d+)?[eE]\+?\d+$/
-
 export function bulkUpsert(table, rows, brand) {
   const received = rows.length
   if (received === 0) {
@@ -171,7 +157,7 @@ export function bulkUpsert(table, rows, brand) {
         skippedEmptySku++
         continue
       }
-      if (SCI_NOTATION.test(sku)) {
+      if (isSuspiciousSku(sku)) {
         suspiciousSku++
         continue
       }

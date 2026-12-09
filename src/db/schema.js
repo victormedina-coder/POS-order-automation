@@ -104,4 +104,29 @@ export function runMigrations() {
   if (!hasBrandColumn('catalog_locations')) {
     db.exec(`ALTER TABLE catalog_locations ADD COLUMN brand TEXT NOT NULL DEFAULT 'ariat'`)
   }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS catalog_sync_runs (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      mode         TEXT NOT NULL CHECK (mode IN ('dry', 'apply')),
+      status       TEXT NOT NULL CHECK (status IN ('running', 'ok', 'blocked', 'error')),
+      started_at   TEXT NOT NULL,
+      finished_at  TEXT,
+      actor_email  TEXT,
+      approved_by  TEXT,
+      summary_json TEXT,
+      error_code   TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS catalog_sync_changes (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id          INTEGER NOT NULL REFERENCES catalog_sync_runs(id),
+      brand           TEXT NOT NULL,
+      sku             TEXT NOT NULL,
+      old_internal_id TEXT,
+      new_internal_id TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_catalog_sync_changes_run_brand
+      ON catalog_sync_changes(run_id, brand);
+  `)
 }
