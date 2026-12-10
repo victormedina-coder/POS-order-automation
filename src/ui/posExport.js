@@ -335,13 +335,13 @@ function loadCatalog() {
   const brandKey = document.getElementById('catalog-brand').value
   const bq = brandKey ? '?brand=' + encodeURIComponent(brandKey) : ''
   Promise.all([
-    fetch('/catalog/items'          + bq).then(r => r.json()),
+    fetch('/catalog/items').then(r => r.json()),
     fetch('/catalog/locations'      + bq).then(r => r.json()),
-    fetch('/catalog/payment-methods'+ bq).then(r => r.json()),
+    fetch('/catalog/payment-methods').then(r => r.json()),
   ]).then(([itemsData, locData, pmData]) => {
-    renderCatalogTable('items',           itemsData.items,       ['brand', 'sku', 'internal_id'])
+    renderCatalogTable('items',           itemsData.items,       ['sku', 'internal_id'])
     renderCatalogTable('locations',       locData.locations,     ['brand', 'store_name', 'oracle_location', 'rep_id', 'shopify_location'])
-    renderCatalogTable('payment-methods', pmData.paymentMethods, ['brand', 'clave', 'payment_type'])
+    renderCatalogTable('payment-methods', pmData.paymentMethods, ['clave', 'payment_type'])
   }).catch(err => console.error('Error cargando catálogo:', err))
 }
 
@@ -354,21 +354,6 @@ function renderCatalogTable(id, rows, cols) {
     <thead><tr>${cols.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(row => `<tr>${cols.map(c => `<td>${escapeHtml(row[c])}</td>`).join('')}</tr>`).join('')}</tbody>
   </table>`
-}
-
-async function clearCatalog(table) {
-  const labels = { items: 'Items', locations: 'Sucursales', payment_methods: 'Métodos de pago' }
-  if (!confirm(`¿Eliminar todos los registros de "${labels[table]}"?`)) return
-
-  const brandKey = document.getElementById('catalog-brand').value
-  const bq = brandKey ? `&brand=${encodeURIComponent(brandKey)}` : ''
-  try {
-    const res = await fetch(`/catalog/clear?table=${table}${bq}`, { method: 'DELETE', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-    const data = await res.json()
-    if (data.ok) { catalogLoaded = false; loadCatalog() }
-  } catch (e) {
-    alert('Error al limpiar la tabla: ' + e.message)
-  }
 }
 
 async function importCatalog() {
@@ -585,15 +570,16 @@ function formatSyncSummary(summary) {
     `Ambiguas: ${summary.ambiguous} · Sin llave: ${summary.noKey}` +
     ` · SKU sospechosos: ${summary.suspiciousSku}`,
   ]
-  for (const brand of summary.brands) {
+  const entries = Array.isArray(summary.brands) ? summary.brands : [summary]
+  for (const brand of entries) {
     lines.push(
-      `${brand.brand}: +${brand.inserts} · actualizaciones ${brand.updates}` +
+      `${brand.brand ? `${brand.brand}: ` : ''}+${brand.inserts} · actualizaciones ${brand.updates}` +
       ` · sin cambio ${brand.unchanged} · ambiguas ${brand.ambiguous}` +
       ` · sin llave ${brand.noKey}` +
       ` · sospechosos ${brand.suspiciousSku}` +
       (brand.blocked ? ' · supera umbral automático' : '')
     )
-    for (const change of brand.updateSample) {
+    for (const change of brand.updateSample ?? []) {
       lines.push(
         `  ${change.sku}: ${change.oldInternalId} → ${change.newInternalId}`
       )
@@ -654,7 +640,7 @@ async function previewCatalogSync() {
 async function applyCatalogSync() {
   if (!syncPreviewReady) return
   if (!confirm(
-    'Se volverá a consultar NetSuite y se aplicará el plan actual a todas las marcas habilitadas. ¿Aprobar esta carga?'
+    'Se volverá a consultar NetSuite y se aplicará el plan actual al catálogo global. ¿Aprobar esta carga?'
   )) return
 
   const button = document.getElementById('btn-sync-apply')
@@ -707,11 +693,6 @@ document.getElementById('btn-export').addEventListener('click', descargar)
 
 // Importar catálogo
 document.getElementById('btn-import').addEventListener('click', importCatalog)
-
-// Limpiar tabla (los 3 botones de papelera usan data-clear-table)
-document.querySelectorAll('[data-clear-table]').forEach(btn => {
-  btn.addEventListener('click', () => clearCatalog(btn.dataset.clearTable))
-})
 
 document.getElementById('btn-sync-preview')
   .addEventListener('click', previewCatalogSync)

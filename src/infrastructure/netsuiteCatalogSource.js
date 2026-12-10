@@ -30,7 +30,7 @@ export function createNetSuiteCatalogSource(client) {
           lastId = id
         }
 
-        onPage({ count: page.items.length, lastId })
+        onPage({ count: page.items.length, lastId, totalResults: page.totalResults ?? null })
         if (!page.hasMore) return items
       }
     },

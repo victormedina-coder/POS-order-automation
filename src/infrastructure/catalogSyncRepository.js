@@ -2,11 +2,8 @@ import db from '../db/client.js'
 
 const now = () => new Date().toISOString()
 
-export function readCurrent(brands) {
-  const query = db.prepare(
-    'SELECT sku, internal_id FROM catalog_items WHERE brand = ? ORDER BY sku'
-  )
-  return Object.fromEntries(brands.map(brand => [brand, query.all(brand)]))
+export function readCurrent() {
+  return db.prepare('SELECT sku, internal_id FROM catalog_items ORDER BY sku').all()
 }
 
 export function recordRun(mode, actorEmail = null, approvedBy = null) {
@@ -34,34 +31,26 @@ export function finishRun(runId, status, summary = null, errorCode = null) {
 
 export function applyPlan(runId, plan, summary) {
   const upsert = db.prepare(`
-    INSERT INTO catalog_items (brand, sku, internal_id)
-    VALUES (?, ?, ?)
-    ON CONFLICT(brand, sku)
+    INSERT INTO catalog_items (sku, internal_id)
+    VALUES (?, ?)
+    ON CONFLICT(sku)
     DO UPDATE SET internal_id = excluded.internal_id
   `)
   const change = db.prepare(`
     INSERT INTO catalog_sync_changes
       (run_id, brand, sku, old_internal_id, new_internal_id)
-    VALUES (?, ?, ?, ?, ?)
+    VALUES (?, NULL, ?, ?, ?)
   `)
 
   db.exec('BEGIN IMMEDIATE')
   try {
-    for (const brandPlan of plan.brands) {
-      for (const item of brandPlan.inserts) {
-        upsert.run(brandPlan.brand, item.sku, item.newInternalId)
-        change.run(runId, brandPlan.brand, item.sku, null, item.newInternalId)
-      }
-      for (const item of brandPlan.updates) {
-        upsert.run(brandPlan.brand, item.sku, item.newInternalId)
-        change.run(
-          runId,
-          brandPlan.brand,
-          item.sku,
-          item.oldInternalId,
-          item.newInternalId
-        )
-      }
+    for (const item of plan.inserts) {
+      upsert.run(item.sku, item.newInternalId)
+      change.run(runId, item.sku, null, item.newInternalId)
+    }
+    for (const item of plan.updates) {
+      upsert.run(item.sku, item.newInternalId)
+      change.run(runId, item.sku, item.oldInternalId, item.newInternalId)
     }
 
     db.prepare(`

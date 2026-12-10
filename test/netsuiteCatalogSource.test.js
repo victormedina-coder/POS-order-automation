@@ -43,3 +43,12 @@ test('rejects nonmonotonic IDs', async () => {
     { kind: 'RESPONSE' }
   )
 })
+
+test('passes remaining totalResults to progress callback', async () => {
+  const pages = []
+  const client = { async queryPage() { return {
+    items: [{ id: '1', upccode: 'A' }], hasMore: false, totalResults: 4,
+  } } }
+  await createNetSuiteCatalogSource(client).readActiveItems(page => pages.push(page))
+  assert.deepEqual(pages, [{ count: 1, lastId: 1, totalResults: 4 }])
+})

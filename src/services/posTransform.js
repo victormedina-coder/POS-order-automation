@@ -58,7 +58,7 @@ export function transformOrders(orders, storeName, brand) {
   const store = getLocationConfig(storeName, b)
   if (!store) throw new Error(`Tienda '${storeName}' no encontrada en catalog_locations`)
 
-  const paymentMethods = getPaymentMethods(b)
+  const paymentMethods = getPaymentMethods()
   const rows = []
   const errors = []
 
@@ -109,7 +109,7 @@ export function transformOrders(orders, storeName, brand) {
 
         // Match exacto contra el catálogo (se resuelve antes del descarte para poder
         // evaluar la condición "sin match Y precio facturable $0" más abajo).
-        const matchedInternalId = getInternalId(sku, b)
+        const matchedInternalId = getInternalId(sku)
 
         const totalDiscount  = li.discountAllocations.reduce(
           (sum, d) => sum + parseFloat(d.allocatedAmountSet.shopMoney.amount), 0

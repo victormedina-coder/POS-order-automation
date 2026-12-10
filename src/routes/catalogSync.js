@@ -1,5 +1,5 @@
 import { requireAuth, requireXhr } from '../middleware/requireAuth.js'
-import { runCatalogSync } from '../application/runCatalogSync.js'
+import { runCatalogSync, getCatalogSyncProgress } from '../application/runCatalogSync.js'
 import { NetSuiteError } from '../infrastructure/netsuiteClient.js'
 import {
   getLastCatalogSyncRun,
@@ -54,6 +54,7 @@ export default async function catalogSyncRoutes(fastify) {
       ok: true,
       enabled: process.env.NETSUITE_SYNC_ENABLED === 'true',
       lastRun: getLastCatalogSyncRun(),
+      progress: getCatalogSyncProgress(),
     })
   )
 

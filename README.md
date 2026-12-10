@@ -72,7 +72,7 @@ SKIP_AUTH=false
 npm run dev                                                   # servidor con --watch
 npm start                                                     # producción
 npm run import-catalog -- --file items.csv --table items      # importar catálogo por CLI
-npm run import-catalog -- --file sucursales.csv --table locations
+npm run import-catalog -- --file sucursales.csv --table locations --brand ariat
 npm run import-catalog -- --file pagos.csv --table payment_methods
 ```
 
@@ -87,7 +87,6 @@ npm run import-catalog -- --file pagos.csv --table payment_methods
 | GET | `/pos-export/uuids` | UUIDs de Facturama por fecha (opcional) |
 | POST | `/catalog/import?table=` | Importa CSV al catálogo |
 | GET | `/catalog/items` · `/locations` · `/payment-methods` | Lista el catálogo |
-| DELETE | `/catalog/clear?table=` | Limpia una tabla del catálogo |
 | GET | `/auth/google` · `/auth/callback` · `/auth/me` · `/auth/logout` | Flujo de autenticación |
 | GET | `/health` | Healthcheck (sin auth) |
 
@@ -107,6 +106,18 @@ El catálogo vive en SQLite y se carga vía CSV (UI o CLI). Tres tablas:
 Los encabezados se normalizan (trim + minúsculas + espacios→`_`). Si las columnas no
 coinciden con la tabla seleccionada, la importación devuelve un error claro en vez de
 importar 0 filas en silencio.
+
+Artículos y métodos de pago son globales. Las sucursales siguen asociadas a una marca;
+su importación exige `brand` en la URL o `--brand` en CLI. La sincronización de
+NetSuite solo agrega o actualiza artículos y conserva los métodos de pago manuales.
+
+La primera migración global conserva `catalog_items_by_brand_legacy` y
+`catalog_payment_methods_by_brand_legacy`, y crea un respaldo `.bak` junto al archivo
+SQLite mediante `VACUUM INTO`. Para restaurar las tablas por marca, establecer
+`CATALOG_GLOBAL_ROLLBACK=true` en Railway y reiniciar: la restauración termina con un
+error intencional para impedir que arranque el código global. Después, desplegar el
+commit anterior y retirar la variable. Las escrituras posteriores a la migración se
+pierden en la restauración; las tablas `_legacy` y el respaldo se conservan.
 
 ## Reglas de negocio (export POS)
 

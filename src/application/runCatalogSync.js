@@ -1,4 +1,3 @@
-import { listEnabledBrands } from '../config/brands.js'
 import {
   buildCatalogPlan,
   assertSafePlan,
@@ -15,6 +14,11 @@ import {
 import logger from '../lib/logger.js'
 
 let running = false
+let progress = null
+
+export function getCatalogSyncProgress() {
+  return progress === null ? null : { ...progress, elapsedMs: Date.now() - progress.startedAtMs }
+}
 
 const defaultSource = () =>
   createNetSuiteCatalogSource(
@@ -28,19 +32,13 @@ function summarize(plan) {
     ambiguous: plan.ambiguousKeys.length,
     noKey: plan.noKeyItems,
     suspiciousSku: plan.suspiciousSku,
-    brands: plan.brands.map(brand => ({
-      brand: brand.brand,
-      inserts: brand.inserts.length,
-      updates: brand.updates.length,
-      unchanged: brand.unchanged,
-      ambiguous: brand.ambiguous,
-      noKey: brand.noKey,
-      suspiciousSku: brand.suspiciousSku,
-      currentCount: brand.currentCount,
-      threshold: brand.threshold,
-      blocked: brand.blocked,
-      updateSample: brand.updates.slice(0, 20),
-    })),
+    inserts: plan.inserts.length,
+    updates: plan.updates.length,
+    unchanged: plan.unchanged,
+    currentCount: plan.currentCount,
+    threshold: plan.threshold,
+    blocked: plan.blocked,
+    updateSample: plan.updates.slice(0, 20),
   }
 }
 
@@ -74,20 +72,24 @@ export async function runCatalogSync(
     // Importar solo en la ejecución real. Los tests con repositorio inyectado
     // no abren src/db/client.js ni la base local al importar este módulo.
     activeRepository ??= await import('../infrastructure/catalogSyncRepository.js')
-    const brands = listEnabledBrands().map(item => item.key)
     runId = activeRepository.recordRun(mode, actorEmail, approvedBy)
+    progress = { runId, mode, startedAtMs: Date.now(), rowsRead: 0, totalRows: null }
 
     log.info(
-      { event: 'catalog_sync_start', runId, mode, brandCount: brands.length },
+      { event: 'catalog_sync_start', runId, mode },
       'catalog sync start'
     )
 
     const effectiveSource = source ?? defaultSource()
     const items = await effectiveSource.readActiveItems(page => {
+      const rowsReadBeforePage = progress.rowsRead
+      progress.rowsRead += page.count
+      progress.totalRows = page.totalResults === null || page.totalResults === undefined
+        ? null : rowsReadBeforePage + page.totalResults
       log.info({ event: 'catalog_sync_page', runId, ...page }, 'catalog sync page')
     })
-    const current = activeRepository.readCurrent(brands)
-    const plan = buildCatalogPlan(items, current, brands)
+    const current = activeRepository.readCurrent()
+    const plan = buildCatalogPlan(items, current)
     const summary = summarize(plan)
 
     log.info(
@@ -98,13 +100,10 @@ export async function runCatalogSync(
         ambiguous: summary.ambiguous,
         noKey: summary.noKey,
         suspiciousSku: summary.suspiciousSku,
-        brands: summary.brands.map(brand => ({
-          brand: brand.brand,
-          inserts: brand.inserts,
-          updates: brand.updates,
-          unchanged: brand.unchanged,
-          blocked: brand.blocked,
-        })),
+        inserts: summary.inserts,
+        updates: summary.updates,
+        unchanged: summary.unchanged,
+        blocked: summary.blocked,
       },
       'catalog sync counts'
     )
@@ -124,22 +123,20 @@ export async function runCatalogSync(
       if (!(error instanceof UnsafeCatalogPlanError)) throw error
       activeRepository.finishRun(runId, 'blocked', summary, 'SAFETY_THRESHOLD')
       log.warn(
-        { event: 'catalog_sync_blocked', runId, brands: error.brands },
+        { event: 'catalog_sync_blocked', runId, changes: error.changes, threshold: error.threshold },
         'catalog sync blocked'
       )
       return { runId, status: 'blocked', mode, summary }
     }
 
     activeRepository.applyPlan(runId, plan, summary)
-    for (const brand of plan.brands) {
-      if (brand.updates.length === 0) continue
+    if (plan.updates.length > 0) {
       log.info(
         {
           event: 'catalog_sync_updates',
           runId,
-          brand: brand.brand,
-          count: brand.updates.length,
-          sample: brand.updates.slice(0, 20),
+          count: plan.updates.length,
+          sample: plan.updates.slice(0, 20),
         },
         'catalog sync updates'
       )
@@ -158,6 +155,7 @@ export async function runCatalogSync(
     log.error(errorFields(error, code, runId), 'catalog sync error')
     throw error
   } finally {
+    progress = null
     running = false
   }
 }

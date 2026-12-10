@@ -83,10 +83,8 @@ before(() => {
     { clave: '4',  payment_type: '04 - Tarjeta de Crédito' },
   ], 'ariat')
 
-  // Payment methods de stetson
   catalog.bulkUpsert('payment_methods', [
-    { clave: '1',  payment_type: '01 - Efectivo Stetson' },
-    { clave: '28', payment_type: '28 - Débito Stetson' },
+    { clave: '28', payment_type: '28 - Débito' },
   ], 'stetson')
 })
 
@@ -543,8 +541,8 @@ describe('posTransform — stats', () => {
 // Aislamiento de marca stetson
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('posTransform — marca stetson correctamente aislada', () => {
-  test('usa catálogo de stetson para buscar internalId, rep_id y oracle_location', () => {
+describe('posTransform — sucursal por marca y catálogo global', () => {
+  test('usa artículos y pagos globales con sucursal stetson', () => {
     const orders = [
       makeOrder({
         name: '#S001',
@@ -563,10 +561,10 @@ describe('posTransform — marca stetson correctamente aislada', () => {
     assert.equal(rows[0]['Internal ID'],     'NS_S001')
     assert.equal(rows[0]['Oracle Location'], 'ORL_STETSON_MTY')
     assert.equal(rows[0]['Sales Rep ID'],    'REP_S_1')
-    assert.equal(rows[0]['Payment Method UUID'], '01 - Efectivo Stetson')
+    assert.equal(rows[0]['Payment Method UUID'], '01 - Efectivo')
   })
 
-  test('SKU de ariat no se resuelve en catálogo de stetson → cae a SIN_SKU (no cruza marca)', () => {
+  test('SKU cargado desde ariat se resuelve para pedido stetson', () => {
     const orders = [
       makeOrder({
         name: '#S002',
@@ -578,9 +576,6 @@ describe('posTransform — marca stetson correctamente aislada', () => {
     ]
     const { rows } = transformOrders(orders, 'stetson_mty', 'stetson')
     assert.equal(rows.length, 1, 'la línea se incluye (ya no se descarta)')
-    assert.equal(
-      rows[0]['Internal ID'], 'SIN_SKU',
-      'el SKU de ariat NO debe resolver a un Internal ID de stetson; cae al placeholder'
-    )
+    assert.equal(rows[0]['Internal ID'], 'NS_A001')
   })
 })

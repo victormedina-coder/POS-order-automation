@@ -29,12 +29,11 @@ function resolveBrand(brand) {
 /**
  * Busca el Internal ID de NetSuite por SKU/UPC. Retorna null si no existe.
  */
-export function getInternalId(sku, brand) {
-  const b = resolveBrand(brand)
+export function getInternalId(sku) {
   const normalized = normalizeSku(sku)
   const row = db
-    .prepare('SELECT internal_id FROM catalog_items WHERE brand = ? AND sku = ?')
-    .get(b, normalized)
+    .prepare('SELECT internal_id FROM catalog_items WHERE sku = ?')
+    .get(normalized)
   return row?.internal_id ?? null
 }
 
@@ -55,11 +54,10 @@ export function getLocationConfig(shopifyLocation, brand) {
  * Construye el mapa de métodos de pago desde catalog_payment_methods.
  * Ej: { '1': '01 - Efectivo', '4': '04 - Tarjeta de Crédito', '28': '28 - Débito' }
  */
-export function getPaymentMethods(brand) {
-  const b = resolveBrand(brand)
+export function getPaymentMethods() {
   const rows = db
-    .prepare('SELECT clave, payment_type FROM catalog_payment_methods WHERE brand = ?')
-    .all(b)
+    .prepare('SELECT clave, payment_type FROM catalog_payment_methods')
+    .all()
   const map = {}
   for (const row of rows) {
     map[String(row.clave)] = String(row.payment_type).trim()
@@ -81,11 +79,10 @@ export function listLocations(brand) {
     .filter(Boolean)
 }
 
-export function listAllItems(brand) {
-  const b = resolveBrand(brand)
+export function listAllItems() {
   return db
-    .prepare('SELECT brand, sku, internal_id FROM catalog_items WHERE brand = ? ORDER BY sku')
-    .all(b)
+    .prepare('SELECT sku, internal_id FROM catalog_items ORDER BY sku')
+    .all()
 }
 
 export function listAllLocations(brand) {
@@ -97,39 +94,21 @@ export function listAllLocations(brand) {
     .all(b)
 }
 
-export function listAllPaymentMethods(brand) {
-  const b = resolveBrand(brand)
+export function listAllPaymentMethods() {
   return db
     .prepare(
-      'SELECT brand, clave, payment_type FROM catalog_payment_methods WHERE brand = ? ORDER BY clave'
+      'SELECT clave, payment_type FROM catalog_payment_methods ORDER BY clave'
     )
-    .all(b)
-}
-
-const TABLE_MAP = {
-  items:           'catalog_items',
-  locations:       'catalog_locations',
-  payment_methods: 'catalog_payment_methods',
-}
-
-/**
- * Borra todas las filas de la tabla para la marca indicada.
- * NO borra filas de otras marcas.
- */
-export function clearTable(table, brand) {
-  const b = resolveBrand(brand)
-  const sqlTable = TABLE_MAP[table]
-  if (!sqlTable) throw new Error(`Unknown table: ${table}`)
-  db.exec(`DELETE FROM ${sqlTable} WHERE brand = '${b.replace(/'/g, "''")}'`)
+    .all()
 }
 
 /**
  * Importa filas al catálogo en batch usando INSERT OR REPLACE / INSERT.
  * SKUs normalizados al insertar en catalog_items.
- * Todas las filas se asocian a la marca `brand` (default Ariat si no se pasa).
+ * Solo las sucursales se asocian a `brand`.
  *
  * IMPORTANTE — conteo honesto: catalog_items y catalog_payment_methods tienen
- * PRIMARY KEY compuesta (brand, sku) / (brand, clave). INSERT OR REPLACE colapsa
+ * PRIMARY KEY global por sku / clave. INSERT OR REPLACE colapsa
  * filas con la misma clave normalizada en una sola fila (last-wins). Por eso esta
  * función NO reporta rows.length como "importado": cuenta filas con clave vacía
  * (se omiten, son inmapeables) y filas duplicadas que colapsan, y retorna el
@@ -145,8 +124,6 @@ export function bulkUpsert(table, rows, brand) {
   if (received === 0) {
     return { received: 0, skippedEmptySku: 0, duplicatesCollapsed: 0, suspiciousSku: 0, inserted: 0 }
   }
-  const b = resolveBrand(brand)
-
   if (table === 'items') {
     let skippedEmptySku = 0
     let suspiciousSku = 0
@@ -166,17 +143,18 @@ export function bulkUpsert(table, rows, brand) {
     const duplicatesCollapsed = (received - skippedEmptySku - suspiciousSku) - byKey.size
 
     const insert = db.prepare(
-      'INSERT OR REPLACE INTO catalog_items (brand, sku, internal_id) VALUES (?, ?, ?)'
+      'INSERT OR REPLACE INTO catalog_items (sku, internal_id) VALUES (?, ?)'
     )
     withTransaction(() => {
       for (const [sku, item] of byKey) {
-        insert.run(b, sku, item.internal_id)
+        insert.run(sku, item.internal_id)
       }
     })
     return { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku, inserted: byKey.size }
   }
 
   if (table === 'locations') {
+    const b = resolveBrand(brand)
     const insert = db.prepare(`
       INSERT INTO catalog_locations (brand, store_name, oracle_location, rep_id, shopify_location)
       VALUES (?, ?, ?, ?, ?)
@@ -205,11 +183,11 @@ export function bulkUpsert(table, rows, brand) {
     const duplicatesCollapsed = (received - skippedEmptySku) - byKey.size
 
     const insert = db.prepare(
-      'INSERT OR REPLACE INTO catalog_payment_methods (brand, clave, payment_type) VALUES (?, ?, ?)'
+      'INSERT OR REPLACE INTO catalog_payment_methods (clave, payment_type) VALUES (?, ?)'
     )
     withTransaction(() => {
       for (const [clave, item] of byKey) {
-        insert.run(b, clave, String(item.payment_type).trim())
+        insert.run(clave, String(item.payment_type ?? '').trim())
       }
     })
     return { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku: 0, inserted: byKey.size }
