@@ -1,6 +1,15 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import catalogImportRoutes from '../src/routes/catalogImport.js'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// catalogImport -> services/catalog -> db/client abre la base al importarse: fijar la ruta antes.
+const dir = mkdtempSync(join(tmpdir(), 'catalog-import-routes-'))
+process.env.DATABASE_PATH = join(dir, 'catalog.db')
+const { default: catalogImportRoutes } = await import('../src/routes/catalogImport.js')
+const { default: db } = await import('../src/db/client.js')
+after(() => { db.close(); rmSync(dir, { recursive: true, force: true }) })
 
 test('locations import rejects missing and unknown brand before reading upload', async () => {
   const routes = new Map()
