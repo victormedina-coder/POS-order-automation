@@ -192,14 +192,42 @@ describe('csvGenerator — comillas dobles en valores', () => {
     assert.ok(csv.includes('"Tienda ""Central"", GDL"'), `CSV: ${csv}`)
   })
 
-  test('valor solo con comillas (sin coma) → comillas duplicadas pero sin envoltura', () => {
+  test('valor con comillas (sin coma) se envuelve y duplica comillas (RFC 4180)', () => {
     const rows = [makeRow({ oracleLocation: 'Tienda "Central"' })]
     const csv = generateCSV(rows)
-    // Sin coma → no se envuelve. Las comillas se duplican: Tienda ""Central""
-    assert.ok(csv.includes('Tienda ""Central""'), `CSV: ${csv}`)
-    // Y no debe haber envoltura adicional de comillas en el campo completo
-    // (el campo no empieza con " envolviendo todo el valor)
-    assert.ok(!csv.includes('"Tienda ""Central"""'), `No debe haber triple comilla: ${csv}`)
+    assert.ok(csv.includes(',"Tienda ""Central""",'), `CSV: ${csv}`)
+  })
+})
+
+describe('csvGenerator — saltos de línea (D3)', () => {
+  test('"a\\n=HYPERLINK(...)" no genera una línea nueva que empiece con =', () => {
+    const rows = [makeRow({ orderNumber: 'a\n=HYPERLINK("http://x","y")' })]
+    const csv = generateCSV(rows)
+    const lines = csv.split('\n')
+    assert.equal(lines.length, 2, `CSV: ${csv}`)
+    assert.ok(lines.every(l => !l.startsWith('=')), `CSV: ${csv}`)
+  })
+
+  test('\\r\\n, \\r y \\n se normalizan a espacio', () => {
+    const csv = generateCSV([makeRow({ salesRepId: 'a\r\nb\rc\nd' })])
+    assert.ok(csv.includes(',a b c d,'), `CSV: ${csv}`)
+    assert.ok(!csv.includes('\r'))
+  })
+
+  test('salto inicial seguido de fórmula queda neutralizado', () => {
+    const csv = generateCSV([makeRow({ salesRepId: '\n=1+1' })])
+    assert.ok(csv.includes(",' =1+1,"), `CSV: ${csv}`)
+  })
+})
+
+describe('csvGenerator — fila normal sin cambios (NetSuite)', () => {
+  test('salida byte a byte idéntica a la anterior', () => {
+    const csv = generateCSV([makeRow({ uuid: 'ABC-1' })])
+    assert.equal(
+      csv,
+      'Order Date,Order Number,Sales Rep ID,Internal ID,Net Price,Item Qty,Payment Method UUID,Oracle Location,UUID,Price Level\n' +
+      '15/01/2025,#1001,REP_001,NS_001,100.000000,1,01 - Efectivo,ORL_GDL,ABC-1,Personalizado'
+    )
   })
 })
 
