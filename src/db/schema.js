@@ -2,9 +2,11 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { existsSync, renameSync, rmSync } from 'node:fs'
 import db from './client.js'
+import { withImmediateTransaction } from './transaction.js'
 import { listBrands } from '../config/brands.js'
 import { mergeCatalogRows } from '../domain/catalogGlobalMerge.js'
 import logger from '../lib/logger.js'
+import { remigrateGlobalCatalog } from './catalogRemigrate.js'
 
 const GLOBAL_TABLES = [
   { name: 'catalog_items', key: 'sku', value: 'internal_id' },
@@ -19,23 +21,15 @@ function hasBrandColumn(name) {
   return db.prepare(`PRAGMA table_info(${name})`).all().some(column => column.name === 'brand')
 }
 
-function withImmediateTransaction(action) {
-  db.exec('BEGIN IMMEDIATE')
-  try {
-    const result = action()
-    db.exec('COMMIT')
-    return result
-  } catch (error) {
-    db.exec('ROLLBACK')
-    throw error
-  }
-}
-
-function backupCatalog() {
+function backupCatalog(forceNew = false) {
   const databasePath = path.resolve(process.env.DATABASE_PATH ?? './data/catalog.db')
   const backupPath = `${databasePath}.catalog-global-backup.bak`
   const temporaryPath = `${backupPath}.tmp`
   rmSync(temporaryPath, { force: true })
+  if (forceNew && existsSync(backupPath)) {
+    const archivedPath = archiveCatalogBackup(backupPath)
+    logger.warn({ event: 'catalog_global_pending_backup_archived', backupPath: archivedPath }, 'Pending catalog backup archived before fresh backup')
+  }
   if (!existsSync(backupPath)) {
     try {
       db.prepare('VACUUM INTO ?').run(temporaryPath)
@@ -91,10 +85,13 @@ function restoreLegacyTables() {
 }
 
 function migrateGlobalCatalog() {
+  if (process.env.CATALOG_GLOBAL_REMIGRATE === 'true' && remigrateGlobalCatalog({
+    tables: GLOBAL_TABLES, hasBrandColumn, tableExists, backupCatalog, archiveCatalogBackup, migrateGlobalTable,
+  })) return
   const branded = GLOBAL_TABLES.filter(({ name }) => hasBrandColumn(name))
   if (branded.length === 0) return
   if (GLOBAL_TABLES.some(({ name }) => tableExists(`${name}_by_brand_legacy`))) {
-    throw new Error('[schema] Catalog legacy table exists while active catalog is branded; manual recovery required')
+    throw new Error('[schema] Catalog legacy table exists while active catalog is branded; manual recovery required: CATALOG_GLOBAL_REMIGRATE=true creates a fresh backup, discards *_by_brand_legacy, remigrates from the current branded tables; remove the flag afterward')
   }
   const pendingBackupPath = backupCatalog()
   const priorities = listBrands().map(brand => brand.key)
@@ -130,6 +127,9 @@ function migrateSyncChanges() {
 }
 
 export function runMigrations() {
+  if (process.env.CATALOG_GLOBAL_ROLLBACK === 'true' && process.env.CATALOG_GLOBAL_REMIGRATE === 'true') {
+    throw new Error('[schema] CATALOG_GLOBAL_ROLLBACK and CATALOG_GLOBAL_REMIGRATE cannot both be true')
+  }
   if (process.env.CATALOG_GLOBAL_ROLLBACK === 'true') restoreLegacyTables()
 
   db.exec(`
