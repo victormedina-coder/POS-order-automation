@@ -20,7 +20,7 @@ test('items and payment methods are shared across brands; locations stay scoped'
   assert.equal(catalog.getPaymentMethods('stetson')['1'], 'Cash')
   assert.deepEqual(catalog.listAllItems('stetson').map(row => ({ ...row })), [{ sku: 'SHARED', internal_id: '101' }])
   assert.deepEqual(catalog.listAllPaymentMethods('stetson').map(row => ({ ...row })), [{ clave: '1', payment_type: 'Cash' }])
-  assert.equal(catalog.getLocationConfig('a', 'stetson'), null)
+  assert.equal(catalog.getLocationByStoreName('A', 'stetson'), null)
 })
 
 test('catalog has no bulk clear operation', () => {

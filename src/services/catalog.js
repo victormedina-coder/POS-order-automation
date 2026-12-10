@@ -38,14 +38,15 @@ export function getInternalId(sku) {
 }
 
 /**
- * Retorna la config de sucursal por shopify_location name (case-insensitive).
- * Retorna null si no existe.
+ * Retorna la config de sucursal por store_name (trim, sin distinguir mayúsculas).
+ * El store_name es el identificador de la sucursal; shopify_location solo sirve para
+ * filtrar pedidos (ver posTransform). Retorna null si no existe.
  */
-export function getLocationConfig(shopifyLocation, brand) {
+export function getLocationByStoreName(storeName, brand) {
   const b = resolveBrand(brand)
-  const target = String(shopifyLocation).toLowerCase().trim()
+  const target = String(storeName).toLowerCase().trim()
   const row = db
-    .prepare('SELECT * FROM catalog_locations WHERE brand = ? AND LOWER(shopify_location) = ?')
+    .prepare('SELECT * FROM catalog_locations WHERE brand = ? AND LOWER(TRIM(store_name)) = ?')
     .get(b, target)
   return row ?? null
 }

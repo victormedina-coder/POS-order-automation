@@ -50,12 +50,13 @@ test('locations remain isolated by brand', () => {
   catalog.bulkUpsert('locations', [
     { store_name: 'S', oracle_location: 'OS', rep_id: 'RS', shopify_location: 'SaMe' },
   ], 'stetson')
-  assert.equal(catalog.getLocationConfig('same', 'ariat').oracle_location, 'OA')
-  assert.equal(catalog.getLocationConfig('same', 'stetson').oracle_location, 'OS')
+  assert.equal(catalog.getLocationByStoreName('A', 'ariat').oracle_location, 'OA')
+  assert.equal(catalog.getLocationByStoreName('S', 'stetson').oracle_location, 'OS')
   assert.deepEqual(catalog.listLocations('ariat'), ['A'])
   assert.deepEqual(catalog.listLocations('stetson'), ['S'])
-  assert.equal(catalog.getLocationConfig(' SAME ', 'stetson').oracle_location, 'OS')
-  assert.equal(catalog.getLocationConfig('same').oracle_location, 'OA')
+  assert.equal(catalog.getLocationByStoreName(' s ', 'stetson').oracle_location, 'OS')
+  assert.equal(catalog.getLocationByStoreName('A', 'stetson'), null)
+  assert.equal(catalog.getLocationByStoreName('a').oracle_location, 'OA')
   assert.deepEqual(catalog.listAllLocations('ariat').map(row => row.store_name), ['A'])
   assert.deepEqual(catalog.listAllLocations('stetson').map(row => row.store_name), ['S'])
 })
