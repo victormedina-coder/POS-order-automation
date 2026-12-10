@@ -11,6 +11,8 @@ const ASSETS = new Map([
   ['shared.js', { file: 'posExport.shared.js', type: JS }],
   ['export.js', { file: 'posExport.export.js', type: JS }],
   ['catalog.js', { file: 'posExport.catalog.js', type: JS }],
+  ['crud.js', { file: 'posExport.crud.js', type: JS }],
+  ['audit.js', { file: 'posExport.audit.js', type: JS }],
   ['sync.js', { file: 'posExport.sync.js', type: JS }],
   ['main.js', { file: 'posExport.main.js', type: JS }],
 ])

@@ -1,5 +1,5 @@
-import { requireAuth, requireXhr } from '../middleware/requireAuth.js'
-import { bulkUpsert, listAllItems, listAllLocations, listAllPaymentMethods } from '../services/catalog.js'
+import { requireAuth, requireXhr, sessionEmail } from '../middleware/requireAuth.js'
+import { bulkUpsert, DuplicateLocationsError, listAllLocations, listAllPaymentMethods } from '../services/catalog.js'
 import { listBrands } from '../config/brands.js'
 import { parse } from 'csv-parse/sync'
 import {
@@ -10,17 +10,13 @@ import {
 } from '../services/catalogNormalize.js'
 
 export default async function catalogImportRoutes(fastify) {
-  fastify.get('/catalog/items', { preHandler: requireAuth }, async (request, reply) => {
-    return { items: listAllItems() }
-  })
-
   fastify.get('/catalog/locations', { preHandler: requireAuth }, async (request, reply) => {
     const brand = request.query.brand ?? undefined
-    return { locations: listAllLocations(brand) }
+    return { ok: true, locations: listAllLocations(brand) }
   })
 
   fastify.get('/catalog/payment-methods', { preHandler: requireAuth }, async (request, reply) => {
-    return { paymentMethods: listAllPaymentMethods() }
+    return { ok: true, paymentMethods: listAllPaymentMethods() }
   })
 
   // mimetypes aceptados para importación CSV. Se acepta también por extensión .csv
@@ -122,8 +118,20 @@ export default async function catalogImportRoutes(fastify) {
       })
     }
 
+    const actor = sessionEmail(request)
+    if (!actor) return reply.status(401).send({ error: 'No autenticado' })
+
     const records = normalizeRecords(raw, table)
-    const summary = bulkUpsert(table, records, brand)
+    let summary
+    try {
+      summary = bulkUpsert(table, records, brand, { actor, fileBytes })
+    } catch (err) {
+      if (err instanceof DuplicateLocationsError || (table === 'locations' && /UNIQUE/.test(err?.message ?? ''))) {
+        request.log.warn({ event: 'catalog_import_error', table, brand, reason: 'duplicate_locations' }, 'catalog import: sucursales duplicadas')
+        return reply.status(400).send({ error: err instanceof DuplicateLocationsError ? err.message : 'El CSV repite sucursales o Shopify locations' })
+      }
+      throw err
+    }
     const elapsedMs = Date.now() - startedAt
 
     request.log.info(

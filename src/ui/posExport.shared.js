@@ -28,24 +28,39 @@ const MONTHS_SHORT = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct
  * fetch + JSON tolerante: un 502 con HTML (proxy) lanza un mensaje claro
  * en lugar de "Unexpected token <". Devuelve { response, data }.
  */
+let sessionExpired = false
+
+function throwIfSessionExpired(response, data) {
+  if (response.status !== 401 || data.error !== 'SESSION_EXPIRED') return
+  sessionExpired = true
+  showError('Tu sesión caducó')
+  throw new Error('Tu sesión caducó')
+}
+
 async function fetchJson(url, options) {
-  const response = await fetch(url, options)
+  const response = await fetch(url, {
+    ...options,
+    headers: { 'X-Requested-With': 'XMLHttpRequest', ...options?.headers },
+  })
   let data
   try {
     data = await response.json()
   } catch {
     throw new Error('El servidor respondió algo inesperado (HTTP ' + response.status + '). Intenta de nuevo en un momento.')
   }
+  throwIfSessionExpired(response, data)
   return { response, data }
 }
 
 function showError(message) {
   const element = document.getElementById('error-banner')
-  element.textContent = message
+  if (sessionExpired) element.innerHTML = 'Tu sesión caducó. <a href="/auth/google">Volver a iniciar sesión</a>'
+  else element.textContent = message
   element.style.display = 'block'
 }
 
 function hideError() {
+  if (sessionExpired) return
   document.getElementById('error-banner').style.display = 'none'
 }
 

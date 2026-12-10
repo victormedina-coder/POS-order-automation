@@ -33,17 +33,6 @@
       },
       "facturama_serie_env": "WB_FACTURAMA_SERIE",
       "enabled": true
-    },
-    "happy socks": {
-      "label": "happy socks",
-      "shopify": {
-        "auth": "oauth",
-        "store_env": "WB_SHOPIFY_STORE",
-        "client_id_env": "WB_SHOPIFY_CLIENT_ID",
-        "client_secret_env": "WB_SHOPIFY_CLIENT_SECRET"
-      },
-      "facturama_serie_env": "WB_FACTURAMA_SERIE",
-      "enabled": true
     }
   }
 }

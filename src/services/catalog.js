@@ -1,20 +1,25 @@
 import db from '../db/client.js'
 import { getDefaultBrand } from '../config/brands.js'
 import { normalizeSku, isSuspiciousSku } from '../domain/normalizeSku.js'
+import { withImmediateTransaction } from '../db/transaction.js'
+import { recordAudit } from '../infrastructure/catalogCrudRepository.js'
 
-/**
- * Ejecuta fn(db) dentro de una transacción BEGIN/COMMIT.
- * Si fn lanza, hace ROLLBACK y re-lanza.
- * node:sqlite es síncrono, por lo que fn es síncrona también.
- */
-function withTransaction(fn) {
-  db.exec('BEGIN')
-  try {
-    fn(db)
-    db.exec('COMMIT')
-  } catch (e) {
-    db.exec('ROLLBACK')
-    throw e
+export class DuplicateLocationsError extends Error {
+  constructor(field, value) {
+    super(`El CSV repite ${field === 'store_name' ? 'la sucursal' : 'la Shopify location'} "${value}"`)
+    this.name = 'DuplicateLocationsError'
+    this.field = field
+  }
+}
+
+function assertNoDuplicateLocations(rows) {
+  const seen = { store_name: new Set(), shopify_location: new Set() }
+  for (const row of rows) {
+    for (const field of ['store_name', 'shopify_location']) {
+      const key = String(row[field] ?? '').replace(/^ +| +$/g, '').replace(/[A-Z]/g, letter => letter.toLowerCase())
+      if (seen[field].has(key)) throw new DuplicateLocationsError(field, row[field])
+      seen[field].add(key)
+    }
   }
 }
 
@@ -44,10 +49,9 @@ export function getInternalId(sku) {
  */
 export function getLocationByStoreName(storeName, brand) {
   const b = resolveBrand(brand)
-  const target = String(storeName).toLowerCase().trim()
   const row = db
-    .prepare('SELECT * FROM catalog_locations WHERE brand = ? AND LOWER(TRIM(store_name)) = ?')
-    .get(b, target)
+    .prepare('SELECT * FROM catalog_locations WHERE brand = ? AND LOWER(TRIM(store_name)) = LOWER(TRIM(?))')
+    .get(b, String(storeName))
   return row ?? null
 }
 
@@ -118,9 +122,14 @@ export function listAllPaymentMethods() {
  * @param {'items'|'locations'|'payment_methods'} table
  * @param {object[]} rows
  * @param {string|null|undefined} brand
+ * @param {{actor?: string, fileBytes?: number}} [options] actor se audita (un registro 'import' por import)
  * @returns {{received: number, skippedEmptySku: number, duplicatesCollapsed: number, suspiciousSku: number, inserted: number}}
  */
-export function bulkUpsert(table, rows, brand) {
+export function bulkUpsert(table, rows, brand, { actor = 'system', fileBytes } = {}) {
+  const auditImport = summary => recordAudit({
+    actor, table, action: 'import', key: table,
+    newValue: { ...summary, brand: table === 'locations' ? resolveBrand(brand) : null, fileBytes: fileBytes ?? null },
+  })
   const received = rows.length
   if (received === 0) {
     return { received: 0, skippedEmptySku: 0, duplicatesCollapsed: 0, suspiciousSku: 0, inserted: 0 }
@@ -146,12 +155,14 @@ export function bulkUpsert(table, rows, brand) {
     const insert = db.prepare(
       'INSERT OR REPLACE INTO catalog_items (sku, internal_id) VALUES (?, ?)'
     )
-    withTransaction(() => {
+    const summary = { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku, inserted: byKey.size }
+    withImmediateTransaction(() => {
       for (const [sku, item] of byKey) {
         insert.run(sku, item.internal_id)
       }
+      auditImport(summary)
     })
-    return { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku, inserted: byKey.size }
+    return summary
   }
 
   if (table === 'locations') {
@@ -160,14 +171,17 @@ export function bulkUpsert(table, rows, brand) {
       INSERT INTO catalog_locations (brand, store_name, oracle_location, rep_id, shopify_location)
       VALUES (?, ?, ?, ?, ?)
     `)
-    withTransaction(() => {
+    assertNoDuplicateLocations(rows)
+    const summary = { received, skippedEmptySku: 0, duplicatesCollapsed: 0, suspiciousSku: 0, inserted: rows.length }
+    withImmediateTransaction(() => {
       // Solo borra las locaciones de esta marca antes de reinsertar (no toca otras marcas)
       db.prepare('DELETE FROM catalog_locations WHERE brand = ?').run(b)
       for (const item of rows) {
         insert.run(b, item.store_name, item.oracle_location, item.rep_id, item.shopify_location)
       }
+      auditImport(summary)
     })
-    return { received, skippedEmptySku: 0, duplicatesCollapsed: 0, suspiciousSku: 0, inserted: rows.length }
+    return summary
   }
 
   if (table === 'payment_methods') {
@@ -186,11 +200,13 @@ export function bulkUpsert(table, rows, brand) {
     const insert = db.prepare(
       'INSERT OR REPLACE INTO catalog_payment_methods (clave, payment_type) VALUES (?, ?)'
     )
-    withTransaction(() => {
+    const summary = { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku: 0, inserted: byKey.size }
+    withImmediateTransaction(() => {
       for (const [clave, item] of byKey) {
         insert.run(clave, String(item.payment_type ?? '').trim())
       }
+      auditImport(summary)
     })
-    return { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku: 0, inserted: byKey.size }
+    return summary
   }
 }

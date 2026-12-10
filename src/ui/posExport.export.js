@@ -166,6 +166,7 @@ async function descargar() {
     })
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
+      throwIfSessionExpired(response, data)
       throw new Error(data.error || 'No se pudo descargar el CSV (HTTP ' + response.status + ')')
     }
     const blob = new Blob(['﻿' + await response.text()], { type: 'text/csv;charset=utf-8' })

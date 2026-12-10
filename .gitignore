@@ -4,6 +4,7 @@ data/
 
 # Helper de diagnóstico local (no se versiona)
 scripts/test-brand-shopify.js
+scripts/
 
 docs/
 

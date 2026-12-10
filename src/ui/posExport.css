@@ -77,8 +77,10 @@ select:focus { border-color: var(--accent); }
 .btn-export:hover:not(:disabled) { background: #1a2a0a; }
 .btn-import { background: var(--bg3); color: var(--text2); border: 1px solid var(--border2); }
 .btn-import:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.btn-danger { background: none; border: none; color: var(--text3); padding: 0 .4rem; height: 26px; border-radius: 5px; font-size: .75rem; }
-.btn-danger:hover:not(:disabled) { color: var(--danger); background: #2a0f0f; }
+.btn-danger { background: #2b1717; border: 1px solid #673030; color: var(--danger); }
+.btn-danger:hover:not(:disabled) { background: #3d1b1b; }
+.btn-quiet { background: none; border: 1px solid transparent; color: var(--text2); padding: 0 .55rem; height: 28px; font-size: .75rem; }
+.btn-quiet:hover:not(:disabled) { color: var(--accent); background: var(--bg3); }
 
 input[type=file] {
   background: var(--bg3); border: 1px solid var(--border2); border-radius: 7px;
@@ -355,6 +357,39 @@ tbody tr:hover td { background: var(--bg3); color: var(--text); }
 .sync-status-grid strong { display: block; margin-top: .3rem; font: .85rem var(--font-m); }
 #catalog-sync-plan { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 #sync-progress progress { width: 100%; accent-color: var(--accent); height: 16px; }
+/* ── CRUD de catálogo ── */
+.catalog-state { padding: 2rem 1rem; display: flex; flex-direction: column; align-items: center; gap: .8rem; color: var(--text2); font: .8rem/1.5 var(--font-m); text-align: center; }
+.catalog-state-actions { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: center; }
+.catalog-subtitle { font-size: .9rem; font-weight: 600; margin-top: .5rem; }
+.crud-status { min-height: 0; color: var(--accent); font: .8rem var(--font-m); }
+.crud-status:empty { display: none; }
+.crud-note { color: var(--text2); font: .75rem/1.5 var(--font-m); }
+.selection-bar { display: flex; align-items: center; gap: .8rem; padding: .5rem .8rem; background: var(--bg3); border: 1px solid var(--border2); border-radius: 7px; font: .8rem var(--font-m); }
+.selection-bar[hidden], .run-detail[hidden] { display: none; }
+.col-check { width: 2.2rem; }
+.col-check input, thead th input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+.col-actions > div, td.col-actions { text-align: right; }
+.col-actions .btn, .col-actions .tip { display: inline-flex; vertical-align: middle; }
+.audit-change { white-space: pre-line; overflow-wrap: anywhere; min-width: 16rem; }
+.run-detail td { white-space: normal; background: var(--bg3); }
+.run-detail ul { padding-left: 1.2rem; font-size: .75rem; line-height: 1.6; }
+.crud-dialog { margin: auto; width: min(30rem, calc(100vw - 2rem)); padding: 1.25rem 1.4rem; background: var(--bg2); color: var(--text); border: 1px solid var(--border2); border-radius: 10px; }
+.crud-dialog::backdrop { background: rgba(0, 0, 0, .65); }
+.crud-dialog[open] { animation: crud-in .16s ease-out; }
+@keyframes crud-in { from { opacity: 0; transform: scale(.97); } }
+.crud-dialog h2 { font-size: 1rem; font-weight: 650; margin-bottom: .4rem; }
+.crud-intro { color: var(--text2); font: .78rem/1.6 var(--font-m); margin-bottom: .8rem; }
+.crud-intro:empty { display: none; }
+.crud-key { color: var(--text); word-break: break-all; }
+.crud-fields { display: flex; flex-direction: column; gap: .8rem; }
+.crud-fields input, .crud-fields select { background: var(--bg3); border: 1px solid var(--border2); border-radius: 7px; padding: 0 .7rem; height: 36px; color: var(--text); font: .8rem var(--font-m); }
+.crud-fields input[readonly] { color: var(--text2); border-style: dashed; }
+.crud-fields [aria-invalid=true] { border-color: var(--danger); }
+.field-hint { color: var(--text3); font: .7rem var(--font-m); }
+.crud-error { margin-top: .8rem; padding: .55rem .75rem; border: 1px solid #673030; background: #2b1717; color: var(--danger); border-radius: 7px; font: .78rem/1.5 var(--font-m); }
+.crud-error[hidden] { display: none; }
+.crud-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1.1rem; }
+@media (prefers-reduced-motion: reduce) { .crud-dialog[open] { animation: none; } }
 @media (max-width: 800px) { .quality-body, .sync-status-grid { grid-template-columns: 1fr; } .content,.catalog-content { padding: 1rem; } .navbar { padding: .4rem .7rem; height: auto; min-height: 92px; flex-wrap: wrap; } .nav-tabs { order: 3; width: 100%; } #table-wrap table { min-width: 760px; } }
 
 /* ── Ronda 1 de fixes ── */

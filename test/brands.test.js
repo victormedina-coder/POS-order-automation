@@ -253,14 +253,13 @@ describe('brands.js — getBrandConfig — falta env var CLIENT_SECRET (oauth)',
   })
 })
 
-describe('brands.js — happy socks vende dentro de la tienda de Western Brothers', () => {
-  test('está habilitada y usa las credenciales y la serie de WB', () => {
-    setWesternBrothersEnv()
-    process.env.WB_FACTURAMA_SERIE = 'WB'
-
-    assert.ok(listEnabledBrands().some(b => b.key === 'happy socks'))
-    assert.deepEqual(getBrandConfig('happy socks').shopify, getBrandConfig('western brothers').shopify)
-    assert.equal(getFacturamaSerie('happy socks'), 'WB')
+describe('brands.js — happy socks ya no es una marca', () => {
+  // Vende dentro de la tienda de WB: sus sucursales viven bajo "western brothers".
+  test('no está configurada ni listada', () => {
+    assert.throws(() => getBrandConfig('happy socks'), /Marca desconocida/)
+    assert.ok(!listBrands().some(b => b.key === 'happy socks'))
+    assert.ok(!listEnabledBrands().some(b => b.key === 'happy socks'))
+    assert.equal(getFacturamaSerie('happy socks'), undefined)
   })
 })
 

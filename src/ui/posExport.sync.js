@@ -1,5 +1,5 @@
 // Pestaña Sync NetSuite: estado, plan (dry-run), aprobación y barra de progreso.
-// Requiere posExport.shared.js y posExport.catalog.js (loadItems).
+// Requiere posExport.shared.js, posExport.catalog.js (loadItems) y posExport.audit.js (loadSyncRuns).
 
 const SYNC_POLL_MS = 2000
 const SYNC_POLL_MAX_FAILURES = 5
@@ -49,15 +49,19 @@ function formatSyncSummary(summary) {
   return lines.join('\n')
 }
 
+// Suma un conteo del resumen; la forma vieja (brands[]) suma todas las marcas.
+function summaryTotal(summary, key) {
+  const entries = Array.isArray(summary.brands) ? summary.brands : [summary]
+  return entries.reduce((sum, entry) => sum + (entry[key] ?? 0), 0)
+}
+
 // Una línea para "Última corrida": forma vieja → total de todas las marcas.
 function formatLastRunSummary(summary) {
   if (!summary) return 'Sin conteos'
-  const legacy = Array.isArray(summary.brands)
-  const entries = legacy ? summary.brands : [summary]
-  const total = key => entries.reduce((sum, entry) => sum + (entry[key] ?? 0), 0)
+  const total = key => summaryTotal(summary, key)
   return `+${total('inserts')} · actualizaciones ${total('updates')} · sin cambio ${total('unchanged')}` +
     ` · ambiguas ${total('ambiguous')} · sin llave ${total('noKey')}` +
-    (legacy ? ` · total de ${entries.length} marcas (corrida anterior)` : '')
+    (Array.isArray(summary.brands) ? ` · total de ${summary.brands.length} marcas (corrida anterior)` : '')
 }
 
 // Canal único de anuncios para lectores de pantalla: inicio, cambio de fase, fin y error.
@@ -210,7 +214,7 @@ async function endSyncRun(announcement) {
   syncProgressObserved = false
   announcedPhase = null
   announceSync(announcement)
-  await loadCatalogSyncStatus()
+  await Promise.all([loadCatalogSyncStatus(), loadSyncRuns()])
 }
 
 async function previewCatalogSync() {

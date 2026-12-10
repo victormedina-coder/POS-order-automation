@@ -14,6 +14,9 @@ export async function requireAuth(request, reply) {
   const user = request.session.user
 
   if (!user) {
+    if (request.headers['x-requested-with'] === 'XMLHttpRequest') {
+      return reply.status(401).send({ ok: false, error: 'SESSION_EXPIRED', message: 'Tu sesión caducó' })
+    }
     return reply.redirect('/auth/google')
   }
 
@@ -22,4 +25,12 @@ export async function requireAuth(request, reply) {
     await request.session.destroy()
     return reply.status(403).send({ error: 'Acceso denegado: dominio no autorizado' })
   }
+}
+
+// Email de quien opera. null = sin sesión (el llamador responde 401).
+export function sessionEmail(request) {
+  const email = request.session?.user?.email
+  if (email) return email
+  if (process.env.SKIP_AUTH === 'true' && process.env.NODE_ENV !== 'production') return 'dev@local'
+  return null
 }

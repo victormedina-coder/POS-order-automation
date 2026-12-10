@@ -76,6 +76,27 @@ test('reimporting one brand replaces only its locations', () => {
   assert.deepEqual(catalog.listAllLocations('stetson').map(row => row.store_name), ['S-keep'])
 })
 
+test('location import rejects store names equal after trim and lowercase', () => {
+  assert.throws(() => catalog.bulkUpsert('locations', [
+    { store_name: 'A', oracle_location: 'O1', rep_id: 'R1', shopify_location: 'S1' },
+    { store_name: ' a ', oracle_location: 'O2', rep_id: 'R2', shopify_location: 'S2' },
+  ], 'ariat'), catalog.DuplicateLocationsError)
+})
+
+test('location lookup uses SQLite normalization for non-ASCII names', () => {
+  catalog.bulkUpsert('locations', [
+    { store_name: 'Álamo', oracle_location: 'O1', rep_id: 'R1', shopify_location: 'S1' },
+  ], 'ariat')
+  assert.equal(catalog.getLocationByStoreName('Álamo', 'ariat').oracle_location, 'O1')
+})
+
+test('location import applies the same ASCII-only case folding as the SQLite indexes', () => {
+  assert.doesNotThrow(() => catalog.bulkUpsert('locations', [
+    { store_name: 'Á', oracle_location: 'O1', rep_id: 'R1', shopify_location: 'S1' },
+    { store_name: 'á', oracle_location: 'O2', rep_id: 'R2', shopify_location: 'S2' },
+  ], 'ariat'))
+})
+
 test('empty imports have the same zero summary for all tables', () => {
   const empty = { received: 0, skippedEmptySku: 0, duplicatesCollapsed: 0, suspiciousSku: 0, inserted: 0 }
   for (const table of ['items', 'locations', 'payment_methods']) {

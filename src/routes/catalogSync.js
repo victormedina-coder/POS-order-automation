@@ -1,8 +1,10 @@
-import { requireAuth, requireXhr } from '../middleware/requireAuth.js'
+import { requireAuth, requireXhr, sessionEmail } from '../middleware/requireAuth.js'
 import { runCatalogSync, getCatalogSyncProgress } from '../application/runCatalogSync.js'
 import { NetSuiteError } from '../infrastructure/netsuiteClient.js'
 import {
   getLastCatalogSyncRun,
+  listRecentRuns,
+  listRunChanges,
 } from '../infrastructure/catalogSyncRepository.js'
 
 function enabled(reply) {
@@ -17,7 +19,7 @@ function enabled(reply) {
 }
 
 function actor(request, reply) {
-  const email = request.session.user?.email
+  const email = sessionEmail(request)
   if (!email) {
     reply.status(401).send({ ok: false, error: 'No autenticado' })
     return null
@@ -56,6 +58,31 @@ export default async function catalogSyncRoutes(fastify) {
       lastRun: getLastCatalogSyncRun(),
       progress: getCatalogSyncProgress(),
     })
+  )
+
+  fastify.get(
+    '/catalog/sync/runs',
+    { preHandler: requireAuth },
+    async () => ({ ok: true, runs: listRecentRuns(10) })
+  )
+
+  fastify.get(
+    '/catalog/sync/runs/:id/changes',
+    {
+      preHandler: requireAuth,
+      schema: {
+        params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } },
+        querystring: {
+          type: 'object',
+          properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = listRunChanges(request.params.id, request.query.limit ?? 100)
+      if (!result) return reply.status(404).send({ ok: false, error: 'Corrida no encontrada' })
+      return { ok: true, ...result }
+    }
   )
 
   fastify.post(

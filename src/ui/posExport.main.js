@@ -137,3 +137,4 @@ document.querySelectorAll('.nav-tab').forEach(btn => {
 
 // Estado del sync al cargar; si hay corrida en curso, arranca el polling.
 loadCatalogSyncStatus()
+loadSyncRuns()

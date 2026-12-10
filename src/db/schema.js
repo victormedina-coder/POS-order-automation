@@ -104,6 +104,75 @@ function migrateGlobalCatalog() {
   }
 }
 
+const HAPPY_SOCKS = 'happy socks'
+const WESTERN_BROTHERS = 'western brothers'
+const LOCATION_FIELDS = ['store_name', 'oracle_location', 'rep_id', 'shopify_location']
+
+// Happy Socks vende dentro de la tienda de WB: sus sucursales pasan a esa marca.
+// No toca *_by_brand_legacy ni catalog_sync_changes.brand.
+function migrateHappySocksLocations() {
+  const pending = db.prepare('SELECT rowid AS id, * FROM catalog_locations WHERE brand = ? ORDER BY rowid').all(HAPPY_SOCKS)
+  if (pending.length === 0) return
+  const findClashes = db.prepare(`
+    SELECT * FROM catalog_locations
+    WHERE brand = ? AND (LOWER(TRIM(store_name)) = LOWER(TRIM(?)) OR LOWER(TRIM(shopify_location)) = LOWER(TRIM(?)))
+  `)
+  const move = db.prepare('UPDATE catalog_locations SET brand = ? WHERE rowid = ?')
+  const drop = db.prepare('DELETE FROM catalog_locations WHERE rowid = ?')
+  const stats = { moved: 0, deduped: 0, conflicts: 0 }
+  const rows = []
+  withImmediateTransaction(() => {
+    for (const row of pending) {
+      const affected = Object.fromEntries(LOCATION_FIELDS.map(field => [field, row[field]]))
+      const clashes = findClashes.all(WESTERN_BROTHERS, row.store_name, row.shopify_location)
+      if (clashes.length === 0) {
+        move.run(WESTERN_BROTHERS, row.id)
+        stats.moved++
+        affected.action = 'moved'
+      } else if (clashes.some(other => LOCATION_FIELDS.every(field => other[field] === row[field]))) {
+        drop.run(row.id)
+        stats.deduped++
+        affected.action = 'deduped'
+      } else {
+        stats.conflicts++
+        affected.action = 'conflict'
+        logger.warn(
+          { event: 'catalog_brand_merge_conflict', row: affected },
+          'happy socks location clashes with a different western brothers location; left untouched'
+        )
+      }
+      rows.push(affected)
+    }
+  })
+  logger.info({ event: 'catalog_brand_merge', from: HAPPY_SOCKS, to: WESTERN_BROTHERS, ...stats, rows }, 'happy socks locations merged')
+}
+
+const LOCATION_UNIQUE_INDEXES = [
+  {
+    name: 'ux_catalog_locations_store_normalized',
+    sql: 'CREATE UNIQUE INDEX IF NOT EXISTS ux_catalog_locations_store_normalized ON catalog_locations(brand, LOWER(TRIM(store_name)))',
+    duplicates: 'SELECT COUNT(*) AS n FROM (SELECT 1 FROM catalog_locations GROUP BY brand, LOWER(TRIM(store_name)) HAVING COUNT(*) > 1)',
+  },
+  {
+    name: 'ux_catalog_locations_shopify',
+    sql: 'CREATE UNIQUE INDEX IF NOT EXISTS ux_catalog_locations_shopify ON catalog_locations(brand, LOWER(TRIM(shopify_location)))',
+    duplicates: 'SELECT COUNT(*) AS n FROM (SELECT 1 FROM catalog_locations GROUP BY brand, LOWER(TRIM(shopify_location)) HAVING COUNT(*) > 1)',
+  },
+]
+
+// Con duplicados previos NO se crea el índice (la app arranca; la validación de la API sigue dando 409).
+function ensureLocationUniqueIndexes() {
+  db.exec('DROP INDEX IF EXISTS ux_catalog_locations_store')
+  for (const { name, sql, duplicates } of LOCATION_UNIQUE_INDEXES) {
+    const groups = db.prepare(duplicates).get().n
+    if (groups > 0) {
+      logger.error({ event: 'catalog_locations_duplicates', index: name, groups }, 'duplicate locations: unique index not created')
+      continue
+    }
+    db.exec(sql)
+  }
+}
+
 function migrateSyncChanges() {
   if (!tableExists('catalog_sync_changes')) return
   const brand = db.prepare('PRAGMA table_info(catalog_sync_changes)').all().find(column => column.name === 'brand')
@@ -144,6 +213,8 @@ export function runMigrations() {
     db.exec("ALTER TABLE catalog_locations ADD COLUMN brand TEXT NOT NULL DEFAULT 'ariat'")
   }
   migrateGlobalCatalog()
+  migrateHappySocksLocations()
+  ensureLocationUniqueIndexes()
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS catalog_sync_runs (
@@ -168,4 +239,17 @@ export function runMigrations() {
   `)
   migrateSyncChanges()
   db.exec('CREATE INDEX IF NOT EXISTS idx_catalog_sync_changes_run ON catalog_sync_changes(run_id)')
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS catalog_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      occurred_at TEXT NOT NULL,
+      actor_email TEXT NOT NULL,
+      table_name TEXT NOT NULL CHECK (table_name IN ('items', 'locations', 'payment_methods')),
+      action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'import', 'migrate')),
+      record_key TEXT NOT NULL,
+      old_value TEXT,
+      new_value TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_catalog_audit_table ON catalog_audit(table_name, id DESC);
+  `)
 }

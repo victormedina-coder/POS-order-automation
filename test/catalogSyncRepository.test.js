@@ -54,3 +54,17 @@ test('startup recovery closes running runs as ABANDONED', () => {
   assert.ok(Number.isFinite(Date.parse(recovered.finished_at)))
   assert.equal(repository.recoverAbandonedCatalogSyncRuns(), 0)
 })
+
+test('listRecentRuns returns the newest runs first with parsed summary; listRunChanges pages and signals missing runs', () => {
+  const runId = repository.recordRun('apply', null, null)
+  repository.applyPlan(runId, {
+    inserts: [{ sku: 'R1', newInternalId: '1' }, { sku: 'R2', newInternalId: '2' }], updates: [],
+  }, { inserts: 2, updates: 0 })
+  const [latest, ...older] = repository.listRecentRuns(2)
+  assert.equal(latest.id, runId)
+  assert.deepEqual(latest.summary, { inserts: 2, updates: 0 })
+  assert.equal(older.length, 1)
+  assert.equal(repository.listRecentRuns(1).length, 1)
+  assert.deepEqual(repository.listRunChanges(runId, 1), { changes: [{ sku: 'R1', old_internal_id: null, new_internal_id: '1' }], total: 2 })
+  assert.equal(repository.listRunChanges(999999), null)
+})

@@ -42,7 +42,7 @@ const content = readFileSync(resolvedFile, 'utf-8')
 const raw = parse(content, { columns: true, skip_empty_lines: true, trim: true })
 const records = normalizeRecords(raw, tableArg)
 
-const summary = bulkUpsert(tableArg, records, tableArg === 'locations' ? brandArg : undefined)
+const summary = bulkUpsert(tableArg, records, tableArg === 'locations' ? brandArg : undefined, { actor: 'cli', fileBytes: Buffer.byteLength(content) })
 console.log(`Tabla: "${tableArg}"`)
 console.log(`  Recibidos:            ${summary.received}`)
 console.log(`  Insertados:           ${summary.inserted}`)

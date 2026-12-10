@@ -171,7 +171,9 @@
       <button class="catalog-tab" id="tab-items" type="button" role="tab" aria-selected="false" aria-controls="catalog-items" data-catalog-tab="items" tabindex="-1">Artículos</button>
       <button class="catalog-tab" id="tab-locations" type="button" role="tab" aria-selected="false" aria-controls="catalog-locations" data-catalog-tab="locations" tabindex="-1">Sucursales</button>
       <button class="catalog-tab" id="tab-payment-methods" type="button" role="tab" aria-selected="false" aria-controls="catalog-payment-methods" data-catalog-tab="payment-methods" tabindex="-1">Métodos de pago</button>
+      <button class="catalog-tab" id="tab-audit" type="button" role="tab" aria-selected="false" aria-controls="catalog-audit" data-catalog-tab="audit" tabindex="-1">Auditoría</button>
     </div>
+    <p class="crud-status" id="crud-status" role="status" aria-live="polite"></p>
     <section class="catalog-panel" id="catalog-sync" role="tabpanel" aria-labelledby="tab-sync">
       <div class="sync-status-grid">
         <div><span class="label">Estado</span><strong id="sync-enabled">Consultando…</strong></div>
@@ -189,12 +191,20 @@
         <progress id="sync-progress-bar"></progress>
       </div>
       <pre id="catalog-sync-plan" class="import-status"></pre>
+      <h2 class="catalog-subtitle">Últimas 10 corridas</h2>
+      <div class="catalog-table-wrap" id="table-sync-runs" aria-live="polite"></div>
     </section>
     <section class="catalog-panel" id="catalog-items" role="tabpanel" aria-labelledby="tab-items" hidden>
       <div class="catalog-toolbar">
         <label class="field"><span class="label">Buscar SKU o internal ID</span><input type="search" id="items-search" placeholder="Buscar artículos"></label>
         <span class="count-badge" id="count-items">—</span>
+        <button class="btn btn-primary" id="btn-item-new" type="button" data-crud="item-new">Nuevo artículo</button>
         <button class="btn btn-import" type="button" data-import-table="items">Importar CSV</button>
+      </div>
+      <p class="crud-note">El sync de NetSuite sobrescribe las ediciones manuales de artículos.</p>
+      <div class="selection-bar" id="items-selection" hidden>
+        <span id="items-selected-count"></span>
+        <button class="btn btn-danger" type="button" data-crud="items-delete-selected">Dar de baja</button>
       </div>
       <div class="catalog-table-wrap" id="table-items" aria-live="polite"></div>
       <div class="catalog-pager"><button class="btn btn-import" id="items-prev" type="button">Anterior</button><span id="items-page"></span><button class="btn btn-import" id="items-next" type="button">Siguiente</button></div>
@@ -203,13 +213,23 @@
       <div class="catalog-toolbar">
         <label class="field"><span class="label">Marca</span><select id="catalog-brand"></select></label>
         <span class="count-badge" id="count-locations">—</span>
+        <button class="btn btn-primary" id="btn-location-new" type="button" data-crud="location-new">Nueva sucursal</button>
         <button class="btn btn-import" type="button" data-import-table="locations">Importar CSV</button>
       </div>
       <div class="catalog-table-wrap" id="table-locations" aria-live="polite"></div>
     </section>
     <section class="catalog-panel" id="catalog-payment-methods" role="tabpanel" aria-labelledby="tab-payment-methods" hidden>
-      <div class="catalog-toolbar"><span class="count-badge" id="count-payment-methods">—</span><button class="btn btn-import" type="button" data-import-table="payment_methods">Importar CSV</button></div>
+      <div class="catalog-toolbar"><span class="count-badge" id="count-payment-methods">—</span><button class="btn btn-primary" id="btn-payment-new" type="button" data-crud="payment-new">Nuevo método de pago</button><button class="btn btn-import" type="button" data-import-table="payment_methods">Importar CSV</button></div>
+      <p class="crud-note">Solo las claves 1, 4 y 28 se usan en el CSV.</p>
       <div class="catalog-table-wrap" id="table-payment-methods" aria-live="polite"></div>
+    </section>
+    <section class="catalog-panel" id="catalog-audit" role="tabpanel" aria-labelledby="tab-audit" hidden>
+      <div class="catalog-toolbar">
+        <label class="field"><span class="label">Tabla</span><select id="audit-table"><option value="">Todas</option><option value="items">Artículos</option><option value="locations">Sucursales</option><option value="payment_methods">Métodos de pago</option></select></label>
+        <span class="count-badge" id="count-audit">—</span>
+      </div>
+      <div class="catalog-table-wrap" id="table-audit" aria-live="polite"></div>
+      <div class="catalog-pager"><button class="btn btn-import" id="audit-prev" type="button">Anterior</button><span id="audit-page"></span><button class="btn btn-import" id="audit-next" type="button">Siguiente</button></div>
     </section>
     <div class="import-card hidden" id="catalog-import">
       <label class="field"><span class="label">Archivo CSV</span><input type="file" id="import-file" accept=".csv"></label>
@@ -219,9 +239,23 @@
     </div>
   </div>
 </div>
+<dialog class="crud-dialog" id="crud-dialog" aria-labelledby="crud-title">
+  <form id="crud-form" novalidate>
+    <h2 id="crud-title"></h2>
+    <p class="crud-intro" id="crud-intro"></p>
+    <div class="crud-fields" id="crud-fields"></div>
+    <p class="crud-error" id="crud-error" role="alert" hidden></p>
+    <div class="crud-actions">
+      <button class="btn btn-import" id="crud-cancel" type="button">Cancelar</button>
+      <button class="btn btn-primary" id="crud-submit" type="submit">Guardar</button>
+    </div>
+  </form>
+</dialog>
 <script src="/pos-export/static/shared.js"></script>
 <script src="/pos-export/static/export.js"></script>
 <script src="/pos-export/static/catalog.js"></script>
+<script src="/pos-export/static/crud.js"></script>
+<script src="/pos-export/static/audit.js"></script>
 <script src="/pos-export/static/sync.js"></script>
 <script src="/pos-export/static/main.js"></script>
 </body>
