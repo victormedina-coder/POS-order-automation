@@ -48,7 +48,7 @@ await app.register(helmet, {
       defaultSrc:  ["'self'"],
       scriptSrc:   ["'self'", "'unsafe-inline'"],
       // scriptSrcAttr omitido → Helmet aplica su default 'none'.
-      // La UI ya no usa onclick= inline; todos los listeners están en posExport.js.
+      // La UI ya no usa onclick= inline; todos los listeners están en src/ui/posExport.*.js.
       styleSrc:    ["'self'", "'unsafe-inline'"],
       imgSrc:      ["'self'", 'https://lh3.googleusercontent.com', 'data:'],
       connectSrc:  ["'self'"],

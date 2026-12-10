@@ -73,7 +73,7 @@ export async function runCatalogSync(
     // no abren src/db/client.js ni la base local al importar este módulo.
     activeRepository ??= await import('../infrastructure/catalogSyncRepository.js')
     runId = activeRepository.recordRun(mode, actorEmail, approvedBy)
-    progress = { runId, mode, startedAtMs: Date.now(), rowsRead: 0, totalRows: null }
+    progress = { runId, mode, phase: 'reading', startedAtMs: Date.now(), rowsRead: 0, totalRows: null }
 
     log.info(
       { event: 'catalog_sync_start', runId, mode },
@@ -129,6 +129,8 @@ export async function runCatalogSync(
       return { runId, status: 'blocked', mode, summary }
     }
 
+    // applyPlan es SQLite síncrono y bloquea el event loop; la UI usa phase para no parecer colgada.
+    progress.phase = 'applying'
     activeRepository.applyPlan(runId, plan, summary)
     if (plan.updates.length > 0) {
       log.info(

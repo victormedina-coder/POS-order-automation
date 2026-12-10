@@ -170,6 +170,6 @@ src/
   services/               # shopify, posTransform, csvGenerator, catalog,
                           # catalogNormalize, facturama
   db/                     # client + schema SQLite
-  ui/                     # posExport.html + posExport.js
+  ui/                     # posExport.html + posExport.css + posExport.{shared,export,catalog,sync,main}.js (servidos por /pos-export/static/:name con allowlist)
 scripts/importCatalog.js  # importación de catálogo por CLI
 ```

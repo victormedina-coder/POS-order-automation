@@ -152,3 +152,22 @@ test('unknown page total preserves null totalRows while counting rows', async ()
   await run
   assert.equal(getCatalogSyncProgress(), null)
 })
+
+// Solo prueba el estado en proceso: /catalog/sync/status NO puede observar 'applying'
+// porque applyPlan es síncrono y bloquea el event loop; la UI infiere esa fase por sí misma.
+test('in-process progress.phase is reading while paging and applying right before applyPlan', async () => {
+  const f = fixture(3)
+  const seen = []
+  f.source.readActiveItems = async onPage => {
+    onPage({ count: 3, lastId: 3, totalResults: 3 })
+    seen.push(getCatalogSyncProgress().phase)
+    return [{ id: '1', upccode: 'A' }]
+  }
+  f.repository.applyPlan = () => { seen.push(getCatalogSyncProgress().phase) }
+  await runCatalogSync(
+    { dryRun: false, approvedBy: 'operator@example.test' },
+    { source: f.source, repository: f.repository, log: silentLog }
+  )
+  assert.deepEqual(seen, ['reading', 'applying'])
+  assert.equal(getCatalogSyncProgress(), null)
+})
