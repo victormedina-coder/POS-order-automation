@@ -8,10 +8,10 @@ import { generateCSV } from '../services/csvGenerator.js'
 import { listLocations } from '../services/catalog.js'
 import { requireAuth, requireXhr } from '../middleware/requireAuth.js'
 import { getUUIDsForRange } from '../services/facturama.js'
+import posExportAssetsRoutes from './posExportAssets.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const UI_PATH = path.join(__dirname, '../ui/posExport.html')
-const JS_PATH = path.join(__dirname, '../ui/posExport.js')
 
 // Propiedades de rango de fechas y tienda compartidas por /preview y /download
 const DATE_RANGE_SCHEMA = {
@@ -26,7 +26,7 @@ const DATE_RANGE_SCHEMA = {
  * Obtiene pedidos de Shopify y los transforma para la tienda indicada.
  * - Si la tienda no existe lanza (el caller responde 400).
  * - Loguea advertencias por errores por orden usando fastify.log.warn.
- * Retorna { rows, stats }.
+ * Retorna { rows, stats, errors, diagnostics }.
  *
  * @param {object}          fastify
  * @param {string}          dateFrom
@@ -43,7 +43,7 @@ async function fetchAndTransform(fastify, dateFrom, dateTo, storeName, brand) {
   if (errors.length > 0) {
     fastify.log.warn({ errors, storeName, brand: brandConfig.key }, 'Errores por orden en transformOrders')
   }
-  return { rows, stats }
+  return { rows, stats, errors, diagnostics }
 }
 
 /**
@@ -78,11 +78,7 @@ function classifyFetchError(err) {
 }
 
 export default async function posExportRoutes(fastify) {
-  // GET /pos-export/app.js — sirve el JS de la UI
-  fastify.get('/pos-export/app.js', async (_req, reply) => {
-    const js = await readFile(JS_PATH, 'utf-8')
-    return reply.type('application/javascript').send(js)
-  })
+  await fastify.register(posExportAssetsRoutes)
 
   fastify.get('/pos-export', { preHandler: requireAuth }, async (request, reply) => {
     const html = await readFile(UI_PATH, 'utf-8')
@@ -110,9 +106,9 @@ export default async function posExportRoutes(fastify) {
   }, async (request, reply) => {
     const { dateFrom, dateTo, storeName, brand } = request.body
 
-    let rows, stats
+    let rows, stats, errors, diagnostics
     try {
-      ;({ rows, stats } = await fetchAndTransform(fastify, dateFrom, dateTo, storeName, brand))
+      ;({ rows, stats, errors, diagnostics } = await fetchAndTransform(fastify, dateFrom, dateTo, storeName, brand))
     } catch (err) {
       const { status, error, logMsg } = classifyFetchError(err)
       fastify.log.warn({ err, storeName, brand }, `${logMsg} en /preview`)
@@ -123,7 +119,7 @@ export default async function posExportRoutes(fastify) {
       return reply.status(200).send({ ok: false, error: 'No se encontraron pedidos en este periodo' })
     }
 
-    return { ok: true, rows, stats }
+    return { ok: true, rows, stats, errors, diagnostics }
   })
 
   fastify.post('/pos-export/download', {

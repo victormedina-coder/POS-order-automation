@@ -72,7 +72,7 @@ SKIP_AUTH=false
 npm run dev                                                   # servidor con --watch
 npm start                                                     # producción
 npm run import-catalog -- --file items.csv --table items      # importar catálogo por CLI
-npm run import-catalog -- --file sucursales.csv --table locations
+npm run import-catalog -- --file sucursales.csv --table locations --brand ariat
 npm run import-catalog -- --file pagos.csv --table payment_methods
 ```
 
@@ -86,8 +86,15 @@ npm run import-catalog -- --file pagos.csv --table payment_methods
 | POST | `/pos-export/download` | Descarga del CSV (paso "Descargar") |
 | GET | `/pos-export/uuids` | UUIDs de Facturama por fecha (opcional) |
 | POST | `/catalog/import?table=` | Importa CSV al catálogo |
-| GET | `/catalog/items` · `/locations` · `/payment-methods` | Lista el catálogo |
-| DELETE | `/catalog/clear?table=` | Limpia una tabla del catálogo |
+| GET | `/catalog/items?q=&page=&pageSize=` | Artículos paginados y con búsqueda en el servidor (máx 100 por página): `{ok, items, total, page, pageSize}` |
+| POST · PUT · DELETE | `/catalog/items` · `/catalog/items/:sku` | Alta (201), edición del internal_id y baja de un artículo |
+| POST | `/catalog/items/delete` | Baja múltiple `{skus:[1..100]}` → `{deleted, notFound}` |
+| GET | `/catalog/locations?brand=` | Sucursales de la marca |
+| POST · PUT · DELETE | `/catalog/locations` · `/catalog/locations/:brand/:storeName` | Alta, edición y baja de sucursal |
+| GET | `/catalog/payment-methods` | Métodos de pago |
+| POST · PUT · DELETE | `/catalog/payment-methods` · `/catalog/payment-methods/:clave` | Alta, edición y baja (409 en las claves 1, 4 y 28) |
+| GET | `/catalog/audit?table=&page=&pageSize=` | Auditoría del catálogo, más reciente primero (50 por página) |
+| GET | `/catalog/sync/runs` · `/catalog/sync/runs/:id/changes?limit=` | Últimas 10 corridas del sync y sus cambios |
 | GET | `/auth/google` · `/auth/callback` · `/auth/me` · `/auth/logout` | Flujo de autenticación |
 | GET | `/health` | Healthcheck (sin auth) |
 
@@ -107,6 +114,35 @@ El catálogo vive en SQLite y se carga vía CSV (UI o CLI). Tres tablas:
 Los encabezados se normalizan (trim + minúsculas + espacios→`_`). Si las columnas no
 coinciden con la tabla seleccionada, la importación devuelve un error claro en vez de
 importar 0 filas en silencio.
+
+Artículos y métodos de pago son globales. Las sucursales siguen asociadas a una marca;
+su importación exige `brand` en la URL o `--brand` en CLI. La sincronización de
+NetSuite solo agrega o actualiza artículos y conserva los métodos de pago manuales.
+
+La primera migración global conserva `catalog_items_by_brand_legacy` y
+`catalog_payment_methods_by_brand_legacy`, y crea un respaldo `.bak` junto al archivo
+SQLite mediante `VACUUM INTO`. Para restaurar las tablas por marca, establecer
+`CATALOG_GLOBAL_ROLLBACK=true` en Railway y reiniciar: la restauración termina con un
+error intencional para impedir que arranque el código global. Después, desplegar el
+commit anterior y retirar la variable. Las escrituras posteriores a la migración se
+pierden en la restauración; las tablas `_legacy` y el respaldo se conservan.
+
+### Edición manual y auditoría
+
+La pestaña Catálogo permite alta, edición y baja (con confirmación) de artículos,
+sucursales y métodos de pago. No hay roles: cualquier usuario autenticado puede editar.
+Cada cambio, y cada importación CSV (un registro resumen por import), se guarda en
+`catalog_audit` en la misma transacción que el cambio (quién, cuándo, antes y después).
+El apply del sync no se audita ahí: ya queda en `catalog_sync_runs` y `catalog_sync_changes`.
+
+- **El sync de NetSuite sobrescribe las ediciones manuales de artículos.**
+- Una sucursal se identifica por `store_name` (único por marca, sin distinguir mayúsculas);
+  `shopify_location` solo filtra pedidos y también es único por marca.
+- Las claves de pago 1, 4 y 28 las usa el mapeo de pagos del CSV: no se pueden dar de baja.
+  Se pueden crear otras claves, pero el CSV solo usa esas tres.
+- Una baja masiva puede bloquear el siguiente sync por el umbral de seguridad automático.
+- Happy Socks ya no es una marca: vende en la tienda de Western Brothers y sus sucursales
+  pasan a esa marca en la migración (ver logs `catalog_brand_merge*`).
 
 ## Reglas de negocio (export POS)
 
@@ -159,6 +195,6 @@ src/
   services/               # shopify, posTransform, csvGenerator, catalog,
                           # catalogNormalize, facturama
   db/                     # client + schema SQLite
-  ui/                     # posExport.html + posExport.js
+  ui/                     # posExport.html + posExport.css + posExport.{shared,export,catalog,sync,main}.js (servidos por /pos-export/static/:name con allowlist)
 scripts/importCatalog.js  # importación de catálogo por CLI
 ```

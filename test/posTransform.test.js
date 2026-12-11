@@ -4,7 +4,7 @@
  * Tests para src/services/posTransform.js → transformOrders()
  *
  * Estrategia de aislamiento:
- *   - posTransform.js llama a getInternalId/getLocationConfig/getPaymentMethods de
+ *   - posTransform.js llama a getInternalId/getLocationByStoreName/getPaymentMethods de
  *     catalog.js, que depende del singleton db (client.js).
  *   - Fijamos DATABASE_PATH a un archivo temporal ANTES de importar cualquier módulo.
  *   - Importamos los módulos REALES con import() dinámico (top-level await).
@@ -65,6 +65,12 @@ before(() => {
       rep_id:           'REP_A_1',
       shopify_location: 'ariat_gdl',
     },
+    {
+      store_name:       'Tienda Distinta',
+      oracle_location:  'ORL_DISTINTA',
+      rep_id:           'REP_D',
+      shopify_location: 'shopify_distinta',
+    },
   ], 'ariat')
 
   // Locations de stetson
@@ -83,10 +89,8 @@ before(() => {
     { clave: '4',  payment_type: '04 - Tarjeta de Crédito' },
   ], 'ariat')
 
-  // Payment methods de stetson
   catalog.bulkUpsert('payment_methods', [
-    { clave: '1',  payment_type: '01 - Efectivo Stetson' },
-    { clave: '28', payment_type: '28 - Débito Stetson' },
+    { clave: '28', payment_type: '28 - Débito' },
   ], 'stetson')
 })
 
@@ -162,6 +166,27 @@ describe('posTransform — lanza si tienda no encontrada', () => {
   })
 })
 
+describe('posTransform — sucursal identificada por store_name, pedidos filtrados por shopify_location', () => {
+  // 'Tienda Distinta' (store_name) se siembra en el before() global con shopify_location distinto.
+  const orderAt = (name, loc) => makeOrder({
+    name,
+    physicalLocationName: loc,
+    lineItems: [makeLineItem(`gid://shopify/LineItem/${name}`, 'ARIAT_SKU_001', 1, '116.00')],
+  })
+
+  test('encuentra la config por store_name (sin mayúsculas, con trim) y filtra por shopify_location', () => {
+    const orders = [orderAt('#D1', 'shopify_distinta'), orderAt('#D2', 'ariat_gdl')]
+    const { rows, diagnostics } = transformOrders(orders, '  tienda DISTINTA ', 'ariat')
+    assert.deepEqual(rows.map(r => r['Order Number']), ['#D1'])
+    assert.equal(rows[0]['Oracle Location'], 'ORL_DISTINTA')
+    assert.equal(diagnostics.wrongLocation, 1)
+  })
+
+  test('ya no resuelve la sucursal por shopify_location', () => {
+    assert.throws(() => transformOrders([], 'shopify_distinta', 'ariat'), /no encontrada/)
+  })
+})
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Transformación correcta
 // ─────────────────────────────────────────────────────────────────────────────
@@ -181,7 +206,7 @@ describe('posTransform — transformación correcta de pedidos', () => {
       }),
     ]
 
-    const { rows, stats, errors } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows, stats, errors } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
 
     assert.equal(errors.length, 0)
     assert.equal(rows.length, 1)
@@ -214,7 +239,7 @@ describe('posTransform — transformación correcta de pedidos', () => {
         physicalLocationName: 'ariat_gdl',
       }),
     ]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 1)
     assert.equal(rows[0]['Net Price'], '90.000000')
   })
@@ -230,7 +255,7 @@ describe('posTransform — transformación correcta de pedidos', () => {
         physicalLocationName: 'ariat_gdl',
       }),
     ]
-    const { rows, diagnostics } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows, diagnostics } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 2, 'Ambas líneas aparecen: la matcheada y la de fallback')
 
     const matched  = rows.find(r => r['Internal ID'] === 'NS_A001')
@@ -254,7 +279,7 @@ describe('posTransform — transformación correcta de pedidos', () => {
         physicalLocationName: 'ariat_gdl',
       }),
     ]
-    const { rows, diagnostics } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows, diagnostics } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
 
     assert.equal(rows.length, 1, 'solo la línea real debe aparecer; la bolsa se descarta')
     assert.equal(rows[0]['Internal ID'], 'NS_A001')
@@ -272,7 +297,7 @@ describe('posTransform — transformación correcta de pedidos', () => {
         physicalLocationName: 'ariat_gdl',
       }),
     ]
-    const { rows, diagnostics } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows, diagnostics } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
 
     assert.equal(rows.length, 1)
     assert.equal(rows[0]['Internal ID'], 'SIN_SKU')
@@ -291,7 +316,7 @@ describe('posTransform — transformación correcta de pedidos', () => {
         physicalLocationName: 'ariat_gdl',
       }),
     ]
-    const { rows, diagnostics } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows, diagnostics } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
 
     assert.equal(rows.length, 1, 'solo la línea real debe aparecer; la bolsa con SKU se descarta')
     assert.equal(rows[0]['Internal ID'], 'NS_A001')
@@ -309,7 +334,7 @@ describe('posTransform — transformación correcta de pedidos', () => {
         physicalLocationName: 'ariat_gdl',
       }),
     ]
-    const { rows, diagnostics } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows, diagnostics } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
 
     assert.equal(rows.length, 1)
     assert.equal(rows[0]['Internal ID'], 'SIN_SKU')
@@ -328,7 +353,7 @@ describe('posTransform — filtros de pedidos', () => {
       makeOrder({ name: '#3001', sourceName: 'web', lineItems: [makeLineItem('li1', 'ARIAT_SKU_001', 1, '116')] }),
       makeOrder({ name: '#3002', sourceName: 'pos', lineItems: [makeLineItem('li2', 'ARIAT_SKU_001', 1, '116')] }),
     ]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 1)
     assert.equal(rows[0]['Order Number'], '#3002')
   })
@@ -342,7 +367,7 @@ describe('posTransform — filtros de pedidos', () => {
         physicalLocationName: 'ariat_gdl',
       }),
     ]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 0, 'Pedido cancelado no debe generar rows')
   })
 
@@ -351,7 +376,7 @@ describe('posTransform — filtros de pedidos', () => {
       makeOrder({ name: '#5001', displayFinancialStatus: 'PENDING',  lineItems: [makeLineItem('li4', 'ARIAT_SKU_001', 1, '116')] }),
       makeOrder({ name: '#5002', displayFinancialStatus: 'REFUNDED', lineItems: [makeLineItem('li5', 'ARIAT_SKU_001', 1, '116')] }),
     ]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 0)
   })
 
@@ -360,7 +385,7 @@ describe('posTransform — filtros de pedidos', () => {
       makeOrder({ name: '#5003', displayFinancialStatus: 'PARTIALLY_REFUNDED', lineItems: [makeLineItem('li6', 'ARIAT_SKU_001', 1, '116')] }),
       makeOrder({ name: '#5004', displayFinancialStatus: 'PARTIALLY_PAID',     lineItems: [makeLineItem('li7', 'ARIAT_SKU_001', 1, '116')] }),
     ]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 2)
   })
 
@@ -372,7 +397,7 @@ describe('posTransform — filtros de pedidos', () => {
         lineItems: [makeLineItem('li8', 'ARIAT_SKU_001', 1, '116')],
       }),
     ]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 0, 'Pedido de otra sucursal debe omitirse')
   })
 })
@@ -391,7 +416,7 @@ describe('posTransform — devoluciones (returnedLineItemIds)', () => {
         returnedLineItemIds: { 'gid://shopify/LineItem/10': 1 },  // 1 devuelto de 3
       }),
     ]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 1)
     assert.equal(rows[0]['Item Qty'], 2, 'Qty efectiva = 3 - 1 = 2')
   })
@@ -405,7 +430,7 @@ describe('posTransform — devoluciones (returnedLineItemIds)', () => {
         returnedLineItemIds: { 'gid://shopify/LineItem/11': 2 },  // todos devueltos
       }),
     ]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows.length, 0, 'Line item totalmente devuelto debe omitirse')
   })
 })
@@ -421,7 +446,7 @@ describe('posTransform — métodos de pago', () => {
       lineItems: [makeLineItem('li20', 'ARIAT_SKU_001', 1, '116')],
       physicalLocationName: 'ariat_gdl',
     })]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows[0]['Payment Method UUID'], '01 - Efectivo')
   })
 
@@ -436,7 +461,7 @@ describe('posTransform — métodos de pago', () => {
         { gateway: 'tarjeta', status: 'SUCCESS', kind: 'SALE' },
       ],
     }
-    const { rows } = transformOrders([order], 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders([order], 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows[0]['Payment Method UUID'], '99 - Por definir')
   })
 
@@ -450,7 +475,7 @@ describe('posTransform — métodos de pago', () => {
         { gateway: 'gateway_desconocido', status: 'SUCCESS', kind: 'SALE' },
       ],
     }
-    const { rows } = transformOrders([order], 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders([order], 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows[0]['Payment Method UUID'], '04 - Tarjeta de Crédito')
   })
 })
@@ -467,7 +492,7 @@ describe('posTransform — formateo de fecha CST', () => {
       lineItems: [makeLineItem('li30', 'ARIAT_SKU_001', 1, '116')],
       physicalLocationName: 'ariat_gdl',
     })]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows[0]['Order Date'], '15/01/2025')
   })
 
@@ -478,7 +503,7 @@ describe('posTransform — formateo de fecha CST', () => {
       lineItems: [makeLineItem('li31', 'ARIAT_SKU_001', 1, '116')],
       physicalLocationName: 'ariat_gdl',
     })]
-    const { rows } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { rows } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(rows[0]['Order Date'], '16/01/2025')
   })
 })
@@ -505,7 +530,7 @@ describe('posTransform — stats', () => {
         physicalLocationName: 'ariat_gdl',
       }),
     ]
-    const { stats } = transformOrders(orders, 'ariat_gdl', 'ariat')
+    const { stats } = transformOrders(orders, 'Tienda Ariat GDL', 'ariat')
     assert.equal(stats.totalOrders, 2)
     assert.equal(stats.totalLines,  3)
   })
@@ -530,7 +555,7 @@ describe('posTransform — stats', () => {
       physicalLocationName: 'ariat_gdl',
     })
 
-    const { rows, errors } = transformOrders([badOrder, goodOrder], 'ariat_gdl', 'ariat')
+    const { rows, errors } = transformOrders([badOrder, goodOrder], 'Tienda Ariat GDL', 'ariat')
 
     assert.equal(errors.length, 1,  'El pedido malformado debe ir a errors[]')
     assert.equal(errors[0].orderName, '#MALO')
@@ -543,8 +568,8 @@ describe('posTransform — stats', () => {
 // Aislamiento de marca stetson
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('posTransform — marca stetson correctamente aislada', () => {
-  test('usa catálogo de stetson para buscar internalId, rep_id y oracle_location', () => {
+describe('posTransform — sucursal por marca y catálogo global', () => {
+  test('usa artículos y pagos globales con sucursal stetson', () => {
     const orders = [
       makeOrder({
         name: '#S001',
@@ -556,17 +581,17 @@ describe('posTransform — marca stetson correctamente aislada', () => {
       }),
     ]
 
-    const { rows, errors } = transformOrders(orders, 'stetson_mty', 'stetson')
+    const { rows, errors } = transformOrders(orders, 'Tienda Stetson MTY', 'stetson')
 
     assert.equal(errors.length, 0)
     assert.equal(rows.length, 1)
     assert.equal(rows[0]['Internal ID'],     'NS_S001')
     assert.equal(rows[0]['Oracle Location'], 'ORL_STETSON_MTY')
     assert.equal(rows[0]['Sales Rep ID'],    'REP_S_1')
-    assert.equal(rows[0]['Payment Method UUID'], '01 - Efectivo Stetson')
+    assert.equal(rows[0]['Payment Method UUID'], '01 - Efectivo')
   })
 
-  test('SKU de ariat no se resuelve en catálogo de stetson → cae a SIN_SKU (no cruza marca)', () => {
+  test('SKU cargado desde ariat se resuelve para pedido stetson', () => {
     const orders = [
       makeOrder({
         name: '#S002',
@@ -576,11 +601,8 @@ describe('posTransform — marca stetson correctamente aislada', () => {
         ],
       }),
     ]
-    const { rows } = transformOrders(orders, 'stetson_mty', 'stetson')
+    const { rows } = transformOrders(orders, 'Tienda Stetson MTY', 'stetson')
     assert.equal(rows.length, 1, 'la línea se incluye (ya no se descarta)')
-    assert.equal(
-      rows[0]['Internal ID'], 'SIN_SKU',
-      'el SKU de ariat NO debe resolver a un Internal ID de stetson; cae al placeholder'
-    )
+    assert.equal(rows[0]['Internal ID'], 'NS_A001')
   })
 })

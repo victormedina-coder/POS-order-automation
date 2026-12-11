@@ -1,27 +1,25 @@
 import db from '../db/client.js'
 import { getDefaultBrand } from '../config/brands.js'
+import { normalizeSku, isSuspiciousSku } from '../domain/normalizeSku.js'
+import { withImmediateTransaction } from '../db/transaction.js'
+import { recordAudit } from '../infrastructure/catalogCrudRepository.js'
 
-/**
- * Normaliza SKU/UPC: elimina sufijo .0 que Excel/Sheets añade a números.
- * Ej: "012345678901.0" → "012345678901"
- */
-function normalizeSku(raw) {
-  return String(raw ?? '').trim().replace(/\.0+$/, '')
+export class DuplicateLocationsError extends Error {
+  constructor(field, value) {
+    super(`El CSV repite ${field === 'store_name' ? 'la sucursal' : 'la Shopify location'} "${value}"`)
+    this.name = 'DuplicateLocationsError'
+    this.field = field
+  }
 }
 
-/**
- * Ejecuta fn(db) dentro de una transacción BEGIN/COMMIT.
- * Si fn lanza, hace ROLLBACK y re-lanza.
- * node:sqlite es síncrono, por lo que fn es síncrona también.
- */
-function withTransaction(fn) {
-  db.exec('BEGIN')
-  try {
-    fn(db)
-    db.exec('COMMIT')
-  } catch (e) {
-    db.exec('ROLLBACK')
-    throw e
+function assertNoDuplicateLocations(rows) {
+  const seen = { store_name: new Set(), shopify_location: new Set() }
+  for (const row of rows) {
+    for (const field of ['store_name', 'shopify_location']) {
+      const key = String(row[field] ?? '').replace(/^ +| +$/g, '').replace(/[A-Z]/g, letter => letter.toLowerCase())
+      if (seen[field].has(key)) throw new DuplicateLocationsError(field, row[field])
+      seen[field].add(key)
+    }
   }
 }
 
@@ -36,25 +34,24 @@ function resolveBrand(brand) {
 /**
  * Busca el Internal ID de NetSuite por SKU/UPC. Retorna null si no existe.
  */
-export function getInternalId(sku, brand) {
-  const b = resolveBrand(brand)
+export function getInternalId(sku) {
   const normalized = normalizeSku(sku)
   const row = db
-    .prepare('SELECT internal_id FROM catalog_items WHERE brand = ? AND sku = ?')
-    .get(b, normalized)
+    .prepare('SELECT internal_id FROM catalog_items WHERE sku = ?')
+    .get(normalized)
   return row?.internal_id ?? null
 }
 
 /**
- * Retorna la config de sucursal por shopify_location name (case-insensitive).
- * Retorna null si no existe.
+ * Retorna la config de sucursal por store_name (trim, sin distinguir mayúsculas).
+ * El store_name es el identificador de la sucursal; shopify_location solo sirve para
+ * filtrar pedidos (ver posTransform). Retorna null si no existe.
  */
-export function getLocationConfig(shopifyLocation, brand) {
+export function getLocationByStoreName(storeName, brand) {
   const b = resolveBrand(brand)
-  const target = String(shopifyLocation).toLowerCase().trim()
   const row = db
-    .prepare('SELECT * FROM catalog_locations WHERE brand = ? AND LOWER(shopify_location) = ?')
-    .get(b, target)
+    .prepare('SELECT * FROM catalog_locations WHERE brand = ? AND LOWER(TRIM(store_name)) = LOWER(TRIM(?))')
+    .get(b, String(storeName))
   return row ?? null
 }
 
@@ -62,11 +59,10 @@ export function getLocationConfig(shopifyLocation, brand) {
  * Construye el mapa de métodos de pago desde catalog_payment_methods.
  * Ej: { '1': '01 - Efectivo', '4': '04 - Tarjeta de Crédito', '28': '28 - Débito' }
  */
-export function getPaymentMethods(brand) {
-  const b = resolveBrand(brand)
+export function getPaymentMethods() {
   const rows = db
-    .prepare('SELECT clave, payment_type FROM catalog_payment_methods WHERE brand = ?')
-    .all(b)
+    .prepare('SELECT clave, payment_type FROM catalog_payment_methods')
+    .all()
   const map = {}
   for (const row of rows) {
     map[String(row.clave)] = String(row.payment_type).trim()
@@ -88,11 +84,10 @@ export function listLocations(brand) {
     .filter(Boolean)
 }
 
-export function listAllItems(brand) {
-  const b = resolveBrand(brand)
+export function listAllItems() {
   return db
-    .prepare('SELECT brand, sku, internal_id FROM catalog_items WHERE brand = ? ORDER BY sku')
-    .all(b)
+    .prepare('SELECT sku, internal_id FROM catalog_items ORDER BY sku')
+    .all()
 }
 
 export function listAllLocations(brand) {
@@ -104,39 +99,21 @@ export function listAllLocations(brand) {
     .all(b)
 }
 
-export function listAllPaymentMethods(brand) {
-  const b = resolveBrand(brand)
+export function listAllPaymentMethods() {
   return db
     .prepare(
-      'SELECT brand, clave, payment_type FROM catalog_payment_methods WHERE brand = ? ORDER BY clave'
+      'SELECT clave, payment_type FROM catalog_payment_methods ORDER BY clave'
     )
-    .all(b)
-}
-
-const TABLE_MAP = {
-  items:           'catalog_items',
-  locations:       'catalog_locations',
-  payment_methods: 'catalog_payment_methods',
-}
-
-/**
- * Borra todas las filas de la tabla para la marca indicada.
- * NO borra filas de otras marcas.
- */
-export function clearTable(table, brand) {
-  const b = resolveBrand(brand)
-  const sqlTable = TABLE_MAP[table]
-  if (!sqlTable) throw new Error(`Unknown table: ${table}`)
-  db.exec(`DELETE FROM ${sqlTable} WHERE brand = '${b.replace(/'/g, "''")}'`)
+    .all()
 }
 
 /**
  * Importa filas al catálogo en batch usando INSERT OR REPLACE / INSERT.
  * SKUs normalizados al insertar en catalog_items.
- * Todas las filas se asocian a la marca `brand` (default Ariat si no se pasa).
+ * Solo las sucursales se asocian a `brand`.
  *
  * IMPORTANTE — conteo honesto: catalog_items y catalog_payment_methods tienen
- * PRIMARY KEY compuesta (brand, sku) / (brand, clave). INSERT OR REPLACE colapsa
+ * PRIMARY KEY global por sku / clave. INSERT OR REPLACE colapsa
  * filas con la misma clave normalizada en una sola fila (last-wins). Por eso esta
  * función NO reporta rows.length como "importado": cuenta filas con clave vacía
  * (se omiten, son inmapeables) y filas duplicadas que colapsan, y retorna el
@@ -145,22 +122,18 @@ export function clearTable(table, brand) {
  * @param {'items'|'locations'|'payment_methods'} table
  * @param {object[]} rows
  * @param {string|null|undefined} brand
+ * @param {{actor?: string, fileBytes?: number}} [options] actor se audita (un registro 'import' por import)
  * @returns {{received: number, skippedEmptySku: number, duplicatesCollapsed: number, suspiciousSku: number, inserted: number}}
  */
-// Detecta SKUs corrompidos a notación científica pura por exportar la columna
-// como número en Excel/Sheets (p.ej. "7.5065E+12"). Al igual que un SKU vacío,
-// son inmapeables (se perdió la precisión original del número) → se OMITEN,
-// pero se cuentan aparte en suspiciousSku para que el usuario sepa que debe
-// corregir el export (columna SKU como TEXTO) en vez de asumir que son válidos.
-const SCI_NOTATION = /^\d+(\.\d+)?[eE]\+?\d+$/
-
-export function bulkUpsert(table, rows, brand) {
+export function bulkUpsert(table, rows, brand, { actor = 'system', fileBytes } = {}) {
+  const auditImport = summary => recordAudit({
+    actor, table, action: 'import', key: table,
+    newValue: { ...summary, brand: table === 'locations' ? resolveBrand(brand) : null, fileBytes: fileBytes ?? null },
+  })
   const received = rows.length
   if (received === 0) {
     return { received: 0, skippedEmptySku: 0, duplicatesCollapsed: 0, suspiciousSku: 0, inserted: 0 }
   }
-  const b = resolveBrand(brand)
-
   if (table === 'items') {
     let skippedEmptySku = 0
     let suspiciousSku = 0
@@ -171,7 +144,7 @@ export function bulkUpsert(table, rows, brand) {
         skippedEmptySku++
         continue
       }
-      if (SCI_NOTATION.test(sku)) {
+      if (isSuspiciousSku(sku)) {
         suspiciousSku++
         continue
       }
@@ -180,29 +153,35 @@ export function bulkUpsert(table, rows, brand) {
     const duplicatesCollapsed = (received - skippedEmptySku - suspiciousSku) - byKey.size
 
     const insert = db.prepare(
-      'INSERT OR REPLACE INTO catalog_items (brand, sku, internal_id) VALUES (?, ?, ?)'
+      'INSERT OR REPLACE INTO catalog_items (sku, internal_id) VALUES (?, ?)'
     )
-    withTransaction(() => {
+    const summary = { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku, inserted: byKey.size }
+    withImmediateTransaction(() => {
       for (const [sku, item] of byKey) {
-        insert.run(b, sku, item.internal_id)
+        insert.run(sku, item.internal_id)
       }
+      auditImport(summary)
     })
-    return { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku, inserted: byKey.size }
+    return summary
   }
 
   if (table === 'locations') {
+    const b = resolveBrand(brand)
     const insert = db.prepare(`
       INSERT INTO catalog_locations (brand, store_name, oracle_location, rep_id, shopify_location)
       VALUES (?, ?, ?, ?, ?)
     `)
-    withTransaction(() => {
+    assertNoDuplicateLocations(rows)
+    const summary = { received, skippedEmptySku: 0, duplicatesCollapsed: 0, suspiciousSku: 0, inserted: rows.length }
+    withImmediateTransaction(() => {
       // Solo borra las locaciones de esta marca antes de reinsertar (no toca otras marcas)
       db.prepare('DELETE FROM catalog_locations WHERE brand = ?').run(b)
       for (const item of rows) {
         insert.run(b, item.store_name, item.oracle_location, item.rep_id, item.shopify_location)
       }
+      auditImport(summary)
     })
-    return { received, skippedEmptySku: 0, duplicatesCollapsed: 0, suspiciousSku: 0, inserted: rows.length }
+    return summary
   }
 
   if (table === 'payment_methods') {
@@ -219,13 +198,15 @@ export function bulkUpsert(table, rows, brand) {
     const duplicatesCollapsed = (received - skippedEmptySku) - byKey.size
 
     const insert = db.prepare(
-      'INSERT OR REPLACE INTO catalog_payment_methods (brand, clave, payment_type) VALUES (?, ?, ?)'
+      'INSERT OR REPLACE INTO catalog_payment_methods (clave, payment_type) VALUES (?, ?)'
     )
-    withTransaction(() => {
+    const summary = { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku: 0, inserted: byKey.size }
+    withImmediateTransaction(() => {
       for (const [clave, item] of byKey) {
-        insert.run(b, clave, String(item.payment_type).trim())
+        insert.run(clave, String(item.payment_type ?? '').trim())
       }
+      auditImport(summary)
     })
-    return { received, skippedEmptySku, duplicatesCollapsed, suspiciousSku: 0, inserted: byKey.size }
+    return summary
   }
 }

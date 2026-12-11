@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import { STATUS_CODES } from 'node:http'
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
 import session from '@fastify/session'
@@ -9,6 +10,10 @@ import { runMigrations } from './db/schema.js'
 import authRoutes from './routes/auth.js'
 import posExportRoutes from './routes/posExport.js'
 import catalogImportRoutes from './routes/catalogImport.js'
+import catalogCrudRoutes from './routes/catalogCrud.js'
+import catalogSyncRoutes from './routes/catalogSync.js'
+import { startCatalogSyncScheduler } from './application/catalogSyncScheduler.js'
+import { recoverAbandonedCatalogSyncRuns } from './infrastructure/catalogSyncRepository.js'
 
 // Verificar SESSION_SECRET antes de registrar el plugin de sesión.
 const sessionSecret = process.env.SESSION_SECRET
@@ -16,7 +21,11 @@ if (!sessionSecret || sessionSecret.length < 32) {
   throw new Error('SESSION_SECRET debe estar definido y tener al menos 32 caracteres')
 }
 
-const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' }, trustProxy: true })
+const app = Fastify({
+  logger: { level: process.env.LOG_LEVEL ?? 'info' },
+  trustProxy: true,
+  ajv: { customOptions: { removeAdditional: false } },
+})
 
 await app.register(cookie)
 await app.register(session, {
@@ -45,7 +54,7 @@ await app.register(helmet, {
       defaultSrc:  ["'self'"],
       scriptSrc:   ["'self'", "'unsafe-inline'"],
       // scriptSrcAttr omitido → Helmet aplica su default 'none'.
-      // La UI ya no usa onclick= inline; todos los listeners están en posExport.js.
+      // La UI ya no usa onclick= inline; todos los listeners están en src/ui/posExport.*.js.
       styleSrc:    ["'self'", "'unsafe-inline'"],
       imgSrc:      ["'self'", 'https://lh3.googleusercontent.com', 'data:'],
       connectSrc:  ["'self'"],
@@ -67,6 +76,7 @@ await app.register(rateLimit, {
   timeWindow: '1 minute',
   keyGenerator: (request) => request.ip,
   errorResponseBuilder: (_request, context) => ({
+    statusCode: context.statusCode,
     error: {
       code: 'RATE_LIMIT_EXCEEDED',
       message: `Demasiadas solicitudes. Intenta de nuevo en ${context.after}.`,
@@ -74,39 +84,54 @@ await app.register(rateLimit, {
   }),
 })
 
-await app.register(authRoutes)
-await app.register(posExportRoutes)
-await app.register(catalogImportRoutes)
-
 // Manejador global de errores: red de seguridad para excepciones NO capturadas
 // (throws que no pasaron por un try/catch con reply.status(...).send(...) explícito
 // en el handler). Los handlers que ya responden explícitamente nunca llegan aquí
 // porque no lanzan — este setErrorHandler solo intercepta errores propagados.
-// No interfiere con @fastify/rate-limit (su errorResponseBuilder corre en su propio
-// hook, antes de que la request llegue a un handler que pueda lanzar).
+// Incluye los errores que lanza @fastify/rate-limit desde su hook.
 app.setErrorHandler((err, request, reply) => {
-  request.log.error(
-    { err, url: request.url, method: request.method },
-    'unhandled error'
-  )
-
-  // Errores de validación de schema (Fastify/AJV) o errores operacionales con
-  // statusCode 4xx explícito (p.ej. errores HTTP reenviados desde servicios como
-  // Facturama) preservan su código y mensaje — son "culpa del cliente" y el
-  // mensaje ya es seguro de mostrar. Todo lo demás es un 500 genérico: no se
-  // filtran detalles internos (stack traces, mensajes de DB, etc.) al cliente.
-  const isClientError = err.validation || (err.statusCode >= 400 && err.statusCode < 500)
-  if (isClientError) {
-    return reply.status(err.statusCode ?? 400).send({ ok: false, error: err.message })
+  if (err.validation) {
+    request.log.warn({ event: 'request_validation_failed', err, url: request.url, method: request.method }, 'request validation failed')
+    const { instancePath, params } = err.validation[0]
+    const field = params?.additionalProperty ?? params?.missingProperty ??
+      instancePath?.split('/').filter(Boolean).at(-1)?.replace(/~1/g, '/').replace(/~0/g, '~') ?? null
+    return reply.status(400).send({ ok: false, error: 'VALIDATION', field, message: err.message })
   }
 
-  return reply.status(500).send({ ok: false, error: 'Error interno del servidor' })
+  if (err.statusCode >= 400 && err.statusCode < 500) return reply.status(err.statusCode).send(err)
+
+  request.log.error({ event: 'request_unhandled_error', err, url: request.url, method: request.method }, 'request failed')
+  const statusCode = err.statusCode >= 500 && err.statusCode < 600 ? err.statusCode : 500
+  const message = STATUS_CODES[statusCode] ?? 'Internal Server Error'
+  return reply.status(statusCode).send({
+    statusCode,
+    error: message,
+    message,
+  })
 })
+
+await app.register(authRoutes)
+await app.register(posExportRoutes)
+await app.register(catalogImportRoutes)
+await app.register(catalogCrudRoutes)
+await app.register(catalogSyncRoutes)
 
 app.get('/', async (_req, reply) => reply.redirect('/pos-export'))
 app.get('/health', async () => ({ ok: true }))
 
 runMigrations()
+const abandonedSyncRuns = recoverAbandonedCatalogSyncRuns()
+if (abandonedSyncRuns > 0) {
+  app.log.warn(
+    { event: 'catalog_sync_abandoned_recovered', count: abandonedSyncRuns },
+    'abandoned catalog sync runs recovered'
+  )
+}
 
 const PORT = parseInt(process.env.PORT ?? '3000', 10)
-await app.listen({ port: PORT, host: '0.0.0.0' })
+if (process.env.NODE_ENV !== 'test') {
+  await app.listen({ port: PORT, host: '0.0.0.0' })
+  startCatalogSyncScheduler()
+}
+
+export { app }

@@ -1,5 +1,6 @@
-import { requireAuth, requireXhr } from '../middleware/requireAuth.js'
-import { bulkUpsert, clearTable, listAllItems, listAllLocations, listAllPaymentMethods } from '../services/catalog.js'
+import { requireAuth, requireXhr, sessionEmail } from '../middleware/requireAuth.js'
+import { bulkUpsert, DuplicateLocationsError, listAllLocations, listAllPaymentMethods } from '../services/catalog.js'
+import { listBrands } from '../config/brands.js'
 import { parse } from 'csv-parse/sync'
 import {
   EXPECTED_COLUMNS,
@@ -9,29 +10,13 @@ import {
 } from '../services/catalogNormalize.js'
 
 export default async function catalogImportRoutes(fastify) {
-  fastify.get('/catalog/items', { preHandler: requireAuth }, async (request, reply) => {
-    const brand = request.query.brand ?? undefined
-    return { items: listAllItems(brand) }
-  })
-
   fastify.get('/catalog/locations', { preHandler: requireAuth }, async (request, reply) => {
     const brand = request.query.brand ?? undefined
-    return { locations: listAllLocations(brand) }
+    return { ok: true, locations: listAllLocations(brand) }
   })
 
   fastify.get('/catalog/payment-methods', { preHandler: requireAuth }, async (request, reply) => {
-    const brand = request.query.brand ?? undefined
-    return { paymentMethods: listAllPaymentMethods(brand) }
-  })
-
-  fastify.delete('/catalog/clear', { preHandler: [requireAuth, requireXhr] }, async (request, reply) => {  // H-6: CSRF defense
-    const table = request.query.table
-    const brand = request.query.brand ?? undefined
-    if (!EXPECTED_COLUMNS[table]) {
-      return reply.status(400).send({ error: 'Parámetro table debe ser "items", "locations" o "payment_methods"' })
-    }
-    clearTable(table, brand)
-    return { ok: true, table }
+    return { ok: true, paymentMethods: listAllPaymentMethods() }
   })
 
   // mimetypes aceptados para importación CSV. Se acepta también por extensión .csv
@@ -55,6 +40,11 @@ export default async function catalogImportRoutes(fastify) {
       return reply.status(400).send({ error: 'Parámetro table debe ser "items", "locations" o "payment_methods"' })
     }
 
+    const brand = request.query.brand ?? undefined
+    if (table === 'locations' && !listBrands().some(item => item.key === brand)) {
+      return reply.status(400).send({ error: 'Marca inválida para sucursales' })
+    }
+
     let data
     try {
       data = await request.file()
@@ -62,7 +52,7 @@ export default async function catalogImportRoutes(fastify) {
       // @fastify/multipart lanza un error con código FST_REQ_FILE_TOO_LARGE cuando
       // se supera el límite configurado en app.js (CATALOG_MAX_UPLOAD_MB).
       if (err?.code === 'FST_REQ_FILE_TOO_LARGE') {
-        request.log.error({ table, reason: 'file_too_large' }, 'catalog import: archivo excede el límite')
+        request.log.error({ event: 'catalog_import_error', table, reason: 'file_too_large' }, 'catalog import: archivo excede el límite')
         return reply.status(413).send({ error: 'El archivo supera el tamaño máximo permitido' })
       }
       return reply.status(400).send({ error: 'Error procesando el archivo' })
@@ -75,7 +65,6 @@ export default async function catalogImportRoutes(fastify) {
       return reply.status(400).send({ error: 'Tipo de archivo no permitido. Se esperaba un archivo .csv' })
     }
 
-    const brand = request.query.brand ?? undefined
     const startedAt = Date.now()
 
     let buffer
@@ -85,10 +74,10 @@ export default async function catalogImportRoutes(fastify) {
       // @fastify/multipart también puede lanzar FST_REQ_FILE_TOO_LARGE aquí si el
       // límite se excede mientras se drena el stream hacia el buffer.
       if (err?.code === 'FST_REQ_FILE_TOO_LARGE') {
-        request.log.error({ table, brand, reason: 'file_too_large' }, 'catalog import: archivo excede el límite')
+        request.log.error({ event: 'catalog_import_error', table, brand, reason: 'file_too_large' }, 'catalog import: archivo excede el límite')
         return reply.status(413).send({ error: 'El archivo supera el tamaño máximo permitido' })
       }
-      request.log.error({ table, brand, reason: 'buffer_read_failed', err: err?.message }, 'catalog import: fallo leyendo el archivo')
+      request.log.error({ event: 'catalog_import_error', table, brand, reason: 'buffer_read_failed', err: err?.message }, 'catalog import: fallo leyendo el archivo')
       return reply.status(400).send({ error: 'Error procesando el archivo' })
     }
 
@@ -97,7 +86,7 @@ export default async function catalogImportRoutes(fastify) {
     // lanzar error. Sin esta verificación se importarían filas de un CSV truncado
     // reportando éxito.
     if (data.file?.truncated === true) {
-      request.log.error({ table, brand, reason: 'truncated' }, 'catalog import: archivo truncado por límite de tamaño')
+      request.log.error({ event: 'catalog_import_error', table, brand, reason: 'truncated' }, 'catalog import: archivo truncado por límite de tamaño')
       return reply.status(413).send({ error: 'El archivo supera el tamaño máximo permitido y fue truncado' })
     }
 
@@ -108,7 +97,7 @@ export default async function catalogImportRoutes(fastify) {
     try {
       raw = parse(content, { columns: true, skip_empty_lines: true, trim: true })
     } catch (err) {
-      request.log.error({ table, brand, reason: 'csv_parse_failed', err: err?.message }, 'catalog import: fallo parseando CSV')
+      request.log.error({ event: 'catalog_import_error', table, brand, reason: 'csv_parse_failed', err: err?.message }, 'catalog import: fallo parseando CSV')
       return reply.status(400).send({ error: 'Error al parsear el archivo CSV' })
     }
 
@@ -129,23 +118,35 @@ export default async function catalogImportRoutes(fastify) {
       })
     }
 
+    const actor = sessionEmail(request)
+    if (!actor) return reply.status(401).send({ error: 'No autenticado' })
+
     const records = normalizeRecords(raw, table)
-    const summary = bulkUpsert(table, records, brand)
+    let summary
+    try {
+      summary = bulkUpsert(table, records, brand, { actor, fileBytes })
+    } catch (err) {
+      if (err instanceof DuplicateLocationsError || (table === 'locations' && /UNIQUE/.test(err?.message ?? ''))) {
+        request.log.warn({ event: 'catalog_import_error', table, brand, reason: 'duplicate_locations' }, 'catalog import: sucursales duplicadas')
+        return reply.status(400).send({ error: err instanceof DuplicateLocationsError ? err.message : 'El CSV repite sucursales o Shopify locations' })
+      }
+      throw err
+    }
     const elapsedMs = Date.now() - startedAt
 
     request.log.info(
-      { table, brand, fileBytes, ...summary, elapsedMs },
+      { event: 'catalog_import_complete', table, brand, fileBytes, ...summary, elapsedMs },
       'catalog import complete'
     )
     if (summary.skippedEmptySku > 0 || summary.duplicatesCollapsed > 0) {
       request.log.warn(
-        { table, brand, skippedEmptySku: summary.skippedEmptySku, duplicatesCollapsed: summary.duplicatesCollapsed },
+        { event: 'catalog_import_rows_dropped', table, brand, skippedEmptySku: summary.skippedEmptySku, duplicatesCollapsed: summary.duplicatesCollapsed },
         'catalog import: rows dropped'
       )
     }
     if (summary.suspiciousSku > 0) {
       request.log.warn(
-        { table, brand, suspiciousSku: summary.suspiciousSku },
+        { event: 'catalog_import_suspicious_sku', table, brand, suspiciousSku: summary.suspiciousSku },
         'catalog import: SKUs en notación científica (posible export corrupto)'
       )
     }

@@ -22,6 +22,7 @@ import {
   listBrands,
   listEnabledBrands,
   getDefaultBrand,
+  getFacturamaSerie,
 } from '../src/config/brands.js'
 
 // ─── Snapshot de env vars para restaurar después de cada test ────────────────
@@ -249,6 +250,16 @@ describe('brands.js — getBrandConfig — falta env var CLIENT_SECRET (oauth)',
         return true
       }
     )
+  })
+})
+
+describe('brands.js — happy socks ya no es una marca', () => {
+  // Vende dentro de la tienda de WB: sus sucursales viven bajo "western brothers".
+  test('no está configurada ni listada', () => {
+    assert.throws(() => getBrandConfig('happy socks'), /Marca desconocida/)
+    assert.ok(!listBrands().some(b => b.key === 'happy socks'))
+    assert.ok(!listEnabledBrands().some(b => b.key === 'happy socks'))
+    assert.equal(getFacturamaSerie('happy socks'), undefined)
   })
 })
 
