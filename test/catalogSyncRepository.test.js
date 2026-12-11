@@ -45,6 +45,26 @@ test('applyPlan rolls back catalog and audit on error', () => {
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM catalog_sync_changes WHERE run_id = ?').get(runId).count, 0)
 })
 
+test('applyPlan preserves the write error when SQLite rolls back the transaction', () => {
+  const runId = repository.recordRun('apply')
+  db.exec(`CREATE TEMP TRIGGER fail_catalog_sync_write BEFORE INSERT ON catalog_items
+    WHEN NEW.sku = 'ROLLBACK_TRIGGER'
+    BEGIN SELECT RAISE(ROLLBACK, 'injected write failure'); END`)
+  try {
+    assert.throws(() => repository.applyPlan(runId, {
+      inserts: [
+        { sku: 'BEFORE_TRIGGER', newInternalId: '40' },
+        { sku: 'ROLLBACK_TRIGGER', newInternalId: '41' },
+      ],
+      updates: [],
+    }, {}), /injected write failure/)
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM catalog_items WHERE sku = 'BEFORE_TRIGGER'").get().count, 0)
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM catalog_sync_changes WHERE run_id = ?').get(runId).count, 0)
+  } finally {
+    db.exec('DROP TRIGGER fail_catalog_sync_write')
+  }
+})
+
 test('startup recovery closes running runs as ABANDONED', () => {
   const runId = repository.recordRun('dry', 'operator@example.test')
   assert.equal(repository.recoverAbandonedCatalogSyncRuns() >= 1, true)

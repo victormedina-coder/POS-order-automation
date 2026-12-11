@@ -1,4 +1,5 @@
 import db from '../db/client.js'
+import { withImmediateTransaction } from '../db/transaction.js'
 
 const now = () => new Date().toISOString()
 
@@ -42,8 +43,7 @@ export function applyPlan(runId, plan, summary) {
     VALUES (?, NULL, ?, ?, ?)
   `)
 
-  db.exec('BEGIN IMMEDIATE')
-  try {
+  withImmediateTransaction(() => {
     for (const item of plan.inserts) {
       upsert.run(item.sku, item.newInternalId)
       change.run(runId, item.sku, null, item.newInternalId)
@@ -58,11 +58,7 @@ export function applyPlan(runId, plan, summary) {
       SET status = 'ok', finished_at = ?, summary_json = ?
       WHERE id = ?
     `).run(now(), JSON.stringify(summary), runId)
-    db.exec('COMMIT')
-  } catch (error) {
-    db.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 const RUN_COLUMNS = `id, mode, status, started_at, finished_at,

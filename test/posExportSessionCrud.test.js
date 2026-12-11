@@ -60,6 +60,7 @@ test('expired session during CSV download displays the same sign-in action', asy
 
 test('CRUD validation message marks the named form field', async () => {
   const { context, element } = browser()
+  vm.runInContext(script('shared'), context)
   context.fetchJson = async () => ({ response: { ok: false, status: 400 }, data: {
     ok: false, error: 'VALIDATION', field: 'internal_id', message: 'Campo no permitido',
   } })

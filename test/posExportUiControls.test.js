@@ -29,6 +29,17 @@ function browser() {
   return { context, element, requests }
 }
 
+test('API errors show the message before the error code and use a fallback when absent', () => {
+  const { context } = browser()
+  vm.runInContext(script('shared'), context)
+  assert.equal(vm.runInContext("apiErrorMessage({ message: 'Readable detail', error: 'VALIDATION' }, 'Fallback')", context), 'Readable detail')
+  assert.equal(vm.runInContext("apiErrorMessage({ error: 'Other error' }, 'Fallback')", context), 'Other error')
+  assert.equal(vm.runInContext("apiErrorMessage({ error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Try later' } }, 'Fallback')", context), 'Try later')
+  assert.equal(vm.runInContext("apiErrorMessage({ message: 429, error: { message: 'Try later' } }, 'Fallback')", context), 'Try later')
+  assert.equal(vm.runInContext("apiErrorMessage({ message: {}, error: { message: 429 } }, 'Fallback')", context), 'Fallback')
+  assert.equal(vm.runInContext("apiErrorMessage({}, 'Fallback')", context), 'Fallback')
+})
+
 test('item pager does not request pages before 1 or after the known last page', () => {
   const { context, element, requests } = browser()
   vm.runInContext(script('catalog'), context)

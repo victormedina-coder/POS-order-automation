@@ -25,7 +25,7 @@ function switchCatalogTab(tab) {
 
 async function catalogResponse(url) {
   const { response, data } = await fetchJson(url)
-  if (!response.ok || data.ok === false) throw new Error(data.error || 'No se pudo cargar el catálogo')
+  if (!response.ok || data.ok === false) throw new Error(apiErrorMessage(data, 'No se pudo cargar el catálogo'))
   return data
 }
 
@@ -215,7 +215,7 @@ async function importCatalog() {
     const { response, data } = await fetchJson(url, {
       method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' }, body,
     })
-    if (!response.ok || !data.ok) throw new Error(data.error || 'Falló la importación')
+    if (!response.ok || !data.ok) throw new Error(apiErrorMessage(data, 'Falló la importación'))
     status.textContent = 'Recibidos: ' + data.received + ' · Insertados: ' + data.inserted +
       (data.duplicatesCollapsed ? ' · Duplicados colapsados: ' + data.duplicatesCollapsed : '') +
       (data.skippedEmptySku ? ' · Sin SKU: ' + data.skippedEmptySku : '') +

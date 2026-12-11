@@ -109,7 +109,7 @@ async function consultar() {
       if (preview.data.error === 'No se encontraron pedidos en este periodo') {
         empty.textContent = 'Sin pedidos en este periodo. Prueba otro rango o sucursal.'
       } else {
-        showError(preview.data.error || 'No se pudo consultar Shopify')
+        showError(apiErrorMessage(preview.data, 'No se pudo consultar Shopify'))
         empty.textContent = 'La consulta no se completó'
       }
       return
@@ -167,7 +167,7 @@ async function descargar() {
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
       throwIfSessionExpired(response, data)
-      throw new Error(data.error || 'No se pudo descargar el CSV (HTTP ' + response.status + ')')
+      throw new Error(apiErrorMessage(data, 'No se pudo descargar el CSV (HTTP ' + response.status + ')'))
     }
     const blob = new Blob(['﻿' + await response.text()], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)

@@ -225,7 +225,7 @@ async function previewCatalogSync() {
     const { response, data } = await fetchJson('/catalog/sync/preview', {
       method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' },
     })
-    if (!response.ok || !data.ok) throw new Error(data.error || 'Falló la consulta')
+    if (!response.ok || !data.ok) throw new Error(apiErrorMessage(data, 'Falló la consulta'))
     output.textContent = formatSyncSummary(data.summary)
     syncPreviewReady = true
     result = 'Plan listo para revisar'
@@ -249,7 +249,7 @@ async function applyCatalogSync() {
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       body: JSON.stringify({ confirm: true }),
     })
-    if (!response.ok || !data.ok) throw new Error(data.error || 'Falló la carga')
+    if (!response.ok || !data.ok) throw new Error(apiErrorMessage(data, 'Falló la carga'))
     output.textContent = data.status + '\n' + formatSyncSummary(data.summary)
     result = 'Aplicación terminada: ' + data.status
     // El sync solo toca Artículos; Sucursales y Métodos de pago no se recargan.

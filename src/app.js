@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import { STATUS_CODES } from 'node:http'
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
 import session from '@fastify/session'
@@ -75,6 +76,7 @@ await app.register(rateLimit, {
   timeWindow: '1 minute',
   keyGenerator: (request) => request.ip,
   errorResponseBuilder: (_request, context) => ({
+    statusCode: context.statusCode,
     error: {
       code: 'RATE_LIMIT_EXCEEDED',
       message: `Demasiadas solicitudes. Intenta de nuevo en ${context.after}.`,
@@ -86,11 +88,8 @@ await app.register(rateLimit, {
 // (throws que no pasaron por un try/catch con reply.status(...).send(...) explícito
 // en el handler). Los handlers que ya responden explícitamente nunca llegan aquí
 // porque no lanzan — este setErrorHandler solo intercepta errores propagados.
-// No interfiere con @fastify/rate-limit (su errorResponseBuilder corre en su propio
-// hook, antes de que la request llegue a un handler que pueda lanzar).
+// Incluye los errores que lanza @fastify/rate-limit desde su hook.
 app.setErrorHandler((err, request, reply) => {
-  // Solo se adapta el formato de validación. Fastify conserva el tratamiento
-  // anterior de los demás errores de las rutas registradas.
   if (err.validation) {
     request.log.warn({ event: 'request_validation_failed', err, url: request.url, method: request.method }, 'request validation failed')
     const { instancePath, params } = err.validation[0]
@@ -99,7 +98,16 @@ app.setErrorHandler((err, request, reply) => {
     return reply.status(400).send({ ok: false, error: 'VALIDATION', field, message: err.message })
   }
 
-  return reply.send(err)
+  if (err.statusCode >= 400 && err.statusCode < 500) return reply.status(err.statusCode).send(err)
+
+  request.log.error({ event: 'request_unhandled_error', err, url: request.url, method: request.method }, 'request failed')
+  const statusCode = err.statusCode >= 500 && err.statusCode < 600 ? err.statusCode : 500
+  const message = STATUS_CODES[statusCode] ?? 'Internal Server Error'
+  return reply.status(statusCode).send({
+    statusCode,
+    error: message,
+    message,
+  })
 })
 
 await app.register(authRoutes)

@@ -20,6 +20,12 @@ await app.register(async function pluginErrors(fastify) {
   fastify.get('/__test/plugin-client-error', async () => {
     throw Object.assign(new Error('client message'), { statusCode: 418 })
   })
+  fastify.get('/__test/plugin-service-error', async () => {
+    throw Object.assign(new Error('private service detail'), { statusCode: 503 })
+  })
+  fastify.get('/__test/rate-limit', {
+    config: { rateLimit: { max: 1, timeWindow: '1 minute' } },
+  }, async () => ({ ok: true }))
 })
 after(async () => { await app.close(); db.close(); rmSync(dir, { recursive: true, force: true }) })
 
@@ -52,14 +58,27 @@ test('app keeps unknown-route 404 behavior', async () => {
   assert.equal(missing.statusCode, 404)
 })
 
-test('plugin routes keep the previous Fastify error envelope outside validation', async () => {
+test('plugin routes hide server details while preserving explicit client errors', async () => {
   const failed = await app.inject('/__test/plugin-error')
   assert.equal(failed.statusCode, 500)
-  assert.deepEqual(failed.json(), { statusCode: 500, error: 'Internal Server Error', message: 'private detail' })
+  assert.deepEqual(failed.json(), { statusCode: 500, error: 'Internal Server Error', message: 'Internal Server Error' })
 
   const clientError = await app.inject('/__test/plugin-client-error')
   assert.equal(clientError.statusCode, 418)
   assert.deepEqual(clientError.json(), { statusCode: 418, error: "I'm a Teapot", message: 'client message' })
+
+  const serviceError = await app.inject('/__test/plugin-service-error')
+  assert.equal(serviceError.statusCode, 503)
+  assert.deepEqual(serviceError.json(), { statusCode: 503, error: 'Service Unavailable', message: 'Service Unavailable' })
+})
+
+test('rate limit responds with 429 and its structured error code', async () => {
+  const first = await app.inject('/__test/rate-limit')
+  assert.equal(first.statusCode, 200)
+
+  const limited = await app.inject('/__test/rate-limit')
+  assert.equal(limited.statusCode, 429)
+  assert.equal(limited.json().error.code, 'RATE_LIMIT_EXCEEDED')
 })
 
 test('app returns session expiry JSON to XHR while redirecting navigation', async () => {

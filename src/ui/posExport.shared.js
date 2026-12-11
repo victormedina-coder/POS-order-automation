@@ -64,6 +64,14 @@ function hideError() {
   document.getElementById('error-banner').style.display = 'none'
 }
 
+function apiErrorMessage(data, fallback) {
+  if (typeof data.message === 'string' && data.message) return data.message
+  if (typeof data.error === 'string' && data.error) return data.error
+  if (data.error && typeof data.error === 'object' &&
+      typeof data.error.message === 'string' && data.error.message) return data.error.message
+  return fallback
+}
+
 // Pestañas con role=tab: flechas, Home y End mueven la selección.
 function bindTabKeys(selector, activate) {
   const tabs = [...document.querySelectorAll(selector)]

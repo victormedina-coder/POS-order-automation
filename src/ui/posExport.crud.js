@@ -118,7 +118,7 @@ async function crudRequest(method, url, body) {
     method, headers, body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!response.ok || data.ok === false) {
-    throw Object.assign(new Error(data.message || data.error || 'No se pudo completar la operación'), { field: data.field })
+    throw Object.assign(new Error(apiErrorMessage(data, 'No se pudo completar la operación')), { field: data.field })
   }
   return data
 }
